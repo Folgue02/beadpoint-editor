@@ -5,6 +5,7 @@ use crate::document::Document;
 use crate::editor::Editor;
 use crate::packages::{self, Backdrop, Chosen, Selected, Shown};
 use crate::recolor::{Outcome, Recoloring};
+use crate::settings;
 use crate::studio::{Studio, View};
 use crate::style::colors;
 use crate::swatches::Swatches;
@@ -137,6 +138,7 @@ pub struct App {
     /// Read when the packages screen first needs them.
     originals: Option<Option<Package>>,
     show_shortcuts: bool,
+    settings: Option<settings::Window>,
     details: Option<Details>,
     /// The open dialog that names a variant: its text, and whether it is a new one.
     naming: Option<(String, bool)>,
@@ -211,6 +213,7 @@ impl App {
             can_restore: false,
             originals: None,
             show_shortcuts: false,
+            settings: None,
             details: None,
             naming: None,
             recoloring: None,
@@ -373,6 +376,7 @@ impl App {
             || self.recoloring.is_some()
             || self.claude.is_some()
             || self.show_shortcuts
+            || self.settings.is_some()
     }
 
     /// Show what Claude, or anything else, changed in the library since it was last read.
@@ -908,6 +912,7 @@ impl App {
         self.show_recoloring(ctx);
         self.show_claude(ctx, &mut actions);
         self.show_shortcuts(ctx);
+        self.show_settings(ctx);
         self.show_confirm(ctx);
         for action in actions {
             self.request(action);
@@ -983,12 +988,8 @@ impl App {
                                 actions.push(Action::Apply(Source::Document));
                             }
                         }
-                        let (symbol, name, other) = match ui.ctx().theme() {
-                            Theme::Dark => (icon::SUN, "Light theme", Theme::Light),
-                            Theme::Light => (icon::MOON, "Dark theme", Theme::Dark),
-                        };
-                        if widgets::icon_button(ui, symbol, name).clicked() {
-                            self.choose_theme(other);
+                        if widgets::icon_button(ui, icon::GEAR, "Settings").clicked() {
+                            self.settings = Some(settings::Window::new(&self.desktop));
                         }
                         if self.screen == Screen::Packages {
                             let r = widgets::button(ui, icon::SPARKLE, "Make with Claude");
@@ -1155,6 +1156,17 @@ impl App {
         match open.ui(ctx, &self.link) {
             Some(claude::Outcome::SaveFile) => actions.push(Action::SaveExtension),
             Some(claude::Outcome::Close) => self.claude = None,
+            None => {}
+        }
+    }
+
+    fn show_settings(&mut self, ctx: &Context) {
+        let Some(open) = &mut self.settings else {
+            return;
+        };
+        match open.ui(ctx, &self.desktop) {
+            Some(settings::Outcome::Theme(theme)) => self.choose_theme(theme),
+            Some(settings::Outcome::Close) => self.settings = None,
             None => {}
         }
     }

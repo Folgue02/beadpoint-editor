@@ -8,6 +8,7 @@ pub mod editor;
 pub mod packages;
 pub mod recolor;
 mod selection;
+mod settings;
 pub mod studio;
 pub mod style;
 pub mod swatches;

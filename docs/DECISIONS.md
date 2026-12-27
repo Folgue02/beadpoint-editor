@@ -19,11 +19,13 @@ overwriting the other's work without keeping it as an iteration.
 **Bundled packages update themselves** unless the user changed them, by comparing fingerprints
 (`bundled.rs`). One that was deleted stays gone.
 
-**The app was called Cursor Editor up to 0.8.2.** Everything people see says Beadpoint. The old name stays
-where changing it would lose something of the user's: the data folder `CursorEditor`, Linux themes
-`CursorEditor-<number>`, `cursor-editor.lua` and `.conf` for Hyprland, and the names that the macOS code
-registers. `Link::carry_over` moves an old connection to Claude, and the Windows installer removes the
-old program and shortcuts. "Cursor" alone is avoided as a name because of the code editor called that.
+**The app was called Cursor Editor up to 0.8.2.** Everything says Beadpoint now, and what people had is
+carried over: `data_dir` moves the folder `CursorEditor` the first time, `Link::carry_over` moves the
+connection to Claude, themes named `CursorEditor-<number>` count as ours until the next apply, and
+`cursor-editor.lua` and `.conf` are kept up if the user's Hyprland configuration loads them. The Windows
+installer removes the old program and shortcuts. On Windows an existing data folder keeps its old name,
+because the registry points at the applied cursors in it. "Cursor" alone is avoided as a name because of
+the code editor called that.
 
 **Names in code**: *role* is a cursor state, and *style* is a variant of a package.
 
@@ -66,10 +68,24 @@ opening at the largest would give everyone a 128 px pointer.
 **Many places are written**, as there is no single setting: the `default` theme, GTK's files and
 GSettings, `~/.Xresources`, KDE, and Hyprland. All are saved first and put back by Restore.
 
-**A new theme name for every apply** (`CursorEditor-<number>`), or programs don't notice the change.
+**A new theme name for every apply** (`Beadpoint-<number>`), or programs don't notice the change.
 
-**Hyprland 0.57 is set up in Lua** and doesn't read the older format. Both files are written. The
-user's own configuration is never edited: the app shows the line to add.
+**The user's Hyprland configuration is never edited.** It sets `XCURSOR_THEME` in many setups, and Hyprland
+then starts with that instead of ours. `hypr/beadpoint.lua` and `.conf` are written for people who
+want to load them from their configuration by hand. Hyprland 0.57 only reads Lua.
+
+**A helper sets the cursors again at login**, if the user turns it on. It doesn't matter what set others:
+it comes after the desktop, watches GSettings for 30 seconds, puts ours back at most three times, and
+ends. Nothing can stop other programs from changing cursors, and a program that stayed would argue
+with what the user picks later.
+
+**systemd first, then the autostart folder.** Several desktops run neither, so the app looks at what the
+session has before it promises anything. The helper leaves a note in `XDG_RUNTIME_DIR`, which is
+emptied at logout: no note after a login means that the desktop never started it, and the settings say so.
+
+**Reloading Hyprland's configuration** keeps the pointer but gives new programs the configured
+`XCURSOR_THEME` again (seen on 0.57.2). Few programs still draw the pointer themselves, so the helper
+doesn't stay for that. `hyprctl eval` changes the variable without touching a file.
 
 ## macOS
 

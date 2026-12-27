@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{AtLogin, Error, Result};
 use cursor_core::Package;
 use std::path::PathBuf;
 
@@ -25,6 +25,17 @@ impl Desktop {
     }
     /// Does nothing: there is no pointer size here.
     pub fn set_pixel_size(&self, _pixels: u32) -> Result<()> {
+        Ok(())
+    }
+    pub fn at_login(&self) -> AtLogin {
+        AtLogin::NotNeeded
+    }
+    /// Does nothing: it isn't needed here.
+    pub fn set_at_login(&self, _on: bool) -> Result<()> {
+        Ok(())
+    }
+    /// Does nothing: other programs don't change the cursors here.
+    pub fn set_now(&self) -> Result<()> {
         Ok(())
     }
     pub fn can_restore(&self) -> bool {

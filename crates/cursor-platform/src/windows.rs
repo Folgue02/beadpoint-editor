@@ -1,4 +1,4 @@
-use crate::{Error, Result};
+use crate::{AtLogin, Error, Result};
 use cursor_core::{Package, Role, import, windows_pack};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
@@ -20,7 +20,7 @@ const BASE_SIZE: &str = "CursorBaseSize";
 /// Changes the pointer's size at once, as Settings does. Microsoft doesn't document it.
 const SPI_SET_CURSOR_SIZE: u32 = 0x2029;
 
-const TEST_KEY: &str = r"Software\CursorEditorTest";
+const TEST_KEY: &str = r"Software\BeadpointTest";
 
 /// The registry values we change, exactly as they were. `None` means absent.
 #[derive(Serialize, Deserialize)]
@@ -138,6 +138,17 @@ impl Desktop {
         self.data_dir.join("applied")
     }
 
+    pub fn at_login(&self) -> AtLogin {
+        AtLogin::NotNeeded
+    }
+    /// Does nothing: it isn't needed here.
+    pub fn set_at_login(&self, _on: bool) -> Result<()> {
+        Ok(())
+    }
+    /// Does nothing: other programs don't change the cursors here.
+    pub fn set_now(&self) -> Result<()> {
+        Ok(())
+    }
     pub fn can_restore(&self) -> bool {
         self.backup_path().exists()
     }

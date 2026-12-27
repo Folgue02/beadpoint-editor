@@ -3,15 +3,24 @@
 use cursor_app::{App, claude, clipboard};
 use eframe::egui;
 
+#[cfg(target_os = "linux")]
+use cursor_platform::login as helper;
+#[cfg(target_os = "macos")]
+use cursor_platform::macos as helper;
+
 fn main() -> eframe::Result {
-    #[cfg(target_os = "macos")]
-    if std::env::args().any(|a| a == cursor_platform::macos::KEEP) {
-        let kept = cursor_platform::macos::keep_cursors(cursor_platform::data_dir());
+    #[cfg(any(target_os = "linux", target_os = "macos"))]
+    if std::env::args().any(|a| a == helper::KEEP) {
+        let kept = helper::keep_cursors(cursor_platform::data_dir());
         if let Err(e) = kept {
             eprintln!("{e}");
         }
         // Even then: trying over and over wouldn't help.
         return Ok(());
+    }
+    #[cfg(target_os = "linux")]
+    if let Err(e) = cursor_platform::Desktop::new(cursor_platform::data_dir()).refresh_at_login() {
+        eprintln!("Couldn't update what starts at login: {e}");
     }
     let icon = include_bytes!("../../../assets/icon.png");
     let icon = eframe::icon_data::from_png_bytes(icon).expect("the icon is a valid PNG");

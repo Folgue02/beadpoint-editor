@@ -33,6 +33,8 @@ something works on that system. Say which systems you really ran it on.
 | The package list | `cursor-app/src/packages.rs` |
 | Buttons and colours | `cursor-app/src/widgets.rs`, `style.rs` |
 | Applying on a system | `cursor-platform/src/{windows,linux,macos}.rs` |
+| Keeping the cursors after login on Linux | `cursor-platform/src/linux/login.rs` |
+| The settings window | `cursor-app/src/settings.rs` |
 | File formats | `cursor-core/src/{cur,ani,xcursor,package}.rs` |
 | Bundled packages | `cursor-core/examples/packages/`, then regenerate as in the README |
 | The app's icon | `scripts/icon.py`, which writes all its files in `assets/` |
@@ -59,5 +61,6 @@ something works on that system. Say which systems you really ran it on.
 - Windows: released through the installer, up to 0.8.2. Later changes compile for it but haven't been
   run on it.
 - Linux: run on Hyprland. Other desktops and X11 are untried. There is no package or installer yet.
-- macOS: compiles, never run. See DECISIONS.md. States without a counterpart there are skipped, and
+- macOS: never run. It compiled before the settings window and the new folder name were added, and
+  hasn't been compiled since. Start with `mac_check`: see DECISIONS.md. States without a counterpart there are skipped, and
   the app doesn't say so in the interface yet.

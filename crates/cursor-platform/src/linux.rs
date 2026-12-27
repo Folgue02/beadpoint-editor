@@ -4,22 +4,29 @@
 //! There is no one setting. Wayland and X11 programs read the `default` theme in
 //! the icon folders, or the `XCURSOR_THEME` variable; GTK reads GSettings and
 //! `settings.ini`; X11 programs also read `Xcursor.theme` resources; KDE has its
-//! own file; and Hyprland takes `hyprctl setcursor` now, and environment lines
-//! in its configuration for the next session.
+//! own file; and Hyprland takes `hyprctl setcursor` now. When it starts it uses
+//! the environment lines in its configuration, which is why there is [`login`].
 
-use crate::{Error, Result};
+pub mod login;
+
+use crate::{AtLogin, Error, Result};
 use cursor_core::{Package, xcursor};
 use serde::{Deserialize, Serialize};
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
-/// Our themes are named `CursorEditor-<number>`.
-const PREFIX: &str = "CursorEditor-";
+/// Our themes are named `Beadpoint-<number>`.
+const PREFIX: &str = "Beadpoint-";
+/// What came before the number up to version 0.8.2.
+const OLD_PREFIX: &str = "CursorEditor-";
 const DEFAULT_PIXELS: u32 = 24;
 /// Newer versions of Hyprland are set up in Lua, and no longer read the other format.
-const HYPR_CONF: &str = "hypr/cursor-editor.conf";
-const HYPR_LUA: &str = "hypr/cursor-editor.lua";
+const HYPR_CONF: &str = "hypr/beadpoint.conf";
+const HYPR_LUA: &str = "hypr/beadpoint.lua";
+/// Their names up to version 0.8.2. Kept up only if the user's configuration loads them.
+const OLD_HYPR_CONF: &str = "hypr/cursor-editor.conf";
+const OLD_HYPR_LUA: &str = "hypr/cursor-editor.lua";
 
 /// One key in a settings file.
 #[derive(Clone, Serialize, Deserialize)]
@@ -146,12 +153,15 @@ impl Desktop {
         self.put_back(&self.load_backup()?)?;
         std::fs::remove_file(self.backup_path())?;
         self.remove_themes_except(None);
+        if self.at_login() != AtLogin::Off {
+            self.set_at_login(false)?;
+        }
         Ok(())
     }
 
     /// Whether the desktop is using cursors this app applied.
     pub fn is_applied(&self) -> bool {
-        self.theme_in_use().starts_with(PREFIX)
+        is_ours(&self.theme_in_use())
     }
 
     /// The cursors in use now, as an editable package.
@@ -173,20 +183,14 @@ impl Desktop {
             return None;
         }
         let lua = self.config.join("hypr/hyprland.lua").exists();
-        (!self.hyprland_loads(if lua { HYPR_LUA } else { HYPR_CONF })).then(|| {
-            let (line, file) = if lua {
-                // `pcall`, as the file is gone after restoring.
-                let line =
-                    "pcall(dofile, os.getenv(\"HOME\") .. \"/.config/hypr/cursor-editor.lua\")";
-                (line, "hyprland.lua")
-            } else {
-                (
-                    "source = ~/.config/hypr/cursor-editor.conf",
-                    "hyprland.conf",
-                )
-            };
-            format!("To keep it after you log in again, add this at the end of {file}: {line}")
-        })
+        let files = if lua {
+            [HYPR_LUA, OLD_HYPR_LUA]
+        } else {
+            [HYPR_CONF, OLD_HYPR_CONF]
+        };
+        let loaded = files.iter().any(|f| self.hyprland_loads(f));
+        (!loaded && self.at_login() == AtLogin::Off)
+            .then(|| "Hyprland may change it back when you log in. Settings can keep it".into())
     }
 
     /// Whether the user's Hyprland configuration mentions our file.
@@ -348,12 +352,25 @@ impl Desktop {
             };
             write_file(&path, text)?;
         }
+        for (old, text) in [(OLD_HYPR_CONF, &hypr), (OLD_HYPR_LUA, &lua)] {
+            let path = self.config.join(old);
+            if self.hyprland_loads(old) {
+                write_file(&path, text)?;
+            } else {
+                remove_if_there(&path)?;
+            }
+        }
         for key in self.theme_keys() {
             set_line(&key, Some(theme))?;
         }
         for key in self.size_keys() {
             set_line(&key, Some(&pixels.to_string()))?;
         }
+        self.announce(theme, pixels)
+    }
+
+    /// Tell what is running, without writing to any file.
+    fn announce(&self, theme: &str, pixels: u32) -> Result<()> {
         self.gsettings_set("cursor-theme", &format!("'{theme}'"));
         self.gsettings_set("cursor-size", &pixels.to_string());
         self.tell_desktop(theme, pixels)
@@ -366,14 +383,18 @@ impl Desktop {
                 None => remove_if_there(path)?,
             }
         }
-        // Backups from before this file was written don't list it.
-        let lua = self.config.join(HYPR_LUA);
-        if !backup.files.iter().any(|(path, _)| *path == lua) {
-            remove_if_there(&lua)?;
+        // Older backups don't list all of these.
+        for name in [HYPR_LUA, HYPR_CONF, OLD_HYPR_LUA, OLD_HYPR_CONF] {
+            let file = self.config.join(name);
+            if !backup.files.iter().any(|(path, _)| *path == file) {
+                remove_if_there(&file)?;
+            }
         }
         // Hyprland complains about sourcing a file that is gone.
-        if self.hyprland_loads(HYPR_CONF) {
-            write_file(&self.config.join(HYPR_CONF), "# Beadpoint isn't in use.\n")?;
+        for name in [HYPR_CONF, OLD_HYPR_CONF] {
+            if self.hyprland_loads(name) {
+                write_file(&self.config.join(name), "# Beadpoint isn't in use.\n")?;
+            }
         }
         for (key, old) in &backup.lines {
             put_line(key, old.as_deref())?;
@@ -404,11 +425,62 @@ impl Desktop {
         if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
             run("hyprctl", &["setcursor", theme, &pixels.to_string()], None)?;
         }
+        if std::env::var_os("SWAYSOCK").is_some() {
+            let size = pixels.to_string();
+            let _ = run(
+                "swaymsg",
+                &["seat", "*", "xcursor_theme", theme, &size],
+                None,
+            );
+        }
+        self.tell_new_programs(theme, pixels);
         if std::env::var_os("DISPLAY").is_some() {
             let resources = format!("Xcursor.theme: {theme}\nXcursor.size: {pixels}\n");
             run("xrdb", &["-merge", "-"], Some(&resources))?;
         }
         Ok(())
+    }
+
+    /// Change the variables that programs are started with from now on. Best effort, as it
+    /// only matters to those that draw the pointer themselves.
+    fn tell_new_programs(&self, theme: &str, pixels: u32) {
+        let pixels = pixels.to_string();
+        let variables = [
+            ("XCURSOR_THEME", theme),
+            ("XCURSOR_SIZE", &*pixels),
+            ("HYPRCURSOR_THEME", theme),
+            ("HYPRCURSOR_SIZE", &*pixels),
+        ];
+        if std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some() {
+            if self.config.join("hypr/hyprland.lua").exists() {
+                let lines = variables.map(|(name, value)| format!("hl.env({name:?}, {value:?})"));
+                let _ = run("hyprctl", &["eval", &lines.join(" ")], None);
+            } else {
+                for (name, value) in variables {
+                    let line = format!("{name},{value}");
+                    let _ = run("hyprctl", &["keyword", "env", &line], None);
+                }
+            }
+        }
+        // systemd starts programs too. Only what it has already is changed: anything added
+        // would stay when the user picks other cursors elsewhere.
+        let known = Command::new("systemctl")
+            .args(["--user", "show-environment"])
+            .stderr(Stdio::null())
+            .output();
+        let known = known.map(|o| String::from_utf8_lossy(&o.stdout).into_owned());
+        let known = known.unwrap_or_default();
+        let has = |name: &str| known.lines().any(|l| l.split('=').next() == Some(name));
+        let lines: Vec<String> = variables
+            .iter()
+            .filter(|(name, _)| has(name))
+            .map(|(name, value)| format!("{name}={value}"))
+            .collect();
+        if !lines.is_empty() {
+            let mut arguments = vec!["--user", "set-environment"];
+            arguments.extend(lines.iter().map(String::as_str));
+            let _ = run("systemctl", &arguments, None);
+        }
     }
 
     fn gsettings_get(&self, key: &str) -> Option<String> {
@@ -486,12 +558,16 @@ impl Desktop {
         };
         for path in items.flatten().map(|i| i.path()) {
             let name = path.file_name().unwrap_or_default().to_string_lossy();
-            if name.starts_with(PREFIX) && Some(path.as_path()) != keep {
+            if is_ours(&name) && Some(path.as_path()) != keep {
                 // Best effort: a leftover theme is harmless.
                 let _ = std::fs::remove_dir_all(path);
             }
         }
     }
+}
+
+fn is_ours(theme: &str) -> bool {
+    theme.starts_with(PREFIX) || theme.starts_with(OLD_PREFIX)
 }
 
 fn run(program: &str, args: &[&str], stdin: Option<&str>) -> Result<()> {
@@ -795,10 +871,38 @@ mod tests {
         // Our own file doesn't count.
         assert!(!s.desktop.hyprland_loads(HYPR_LUA));
         let main = s.desktop.config.join("hypr/hyprland.lua");
-        write_file(&main, "pcall(dofile, \"x/cursor-editor.lua\")\n").unwrap();
+        write_file(&main, "pcall(dofile, \"x/beadpoint.lua\")\n").unwrap();
         assert!(s.desktop.hyprland_loads(HYPR_LUA) && !s.desktop.hyprland_loads(HYPR_CONF));
         s.desktop.restore().unwrap();
         assert!(!ours.exists() && main.exists());
+    }
+
+    #[test]
+    fn what_was_applied_under_the_old_name_is_still_ours() {
+        let s = Scratch::new("renamed");
+        s.install("Mine");
+        s.desktop.apply(&arrow_only()).unwrap();
+        // As version 0.8.2 would have left it.
+        let now = s.desktop.theme_in_use();
+        let icons = &s.desktop.icons;
+        std::fs::rename(icons.join(&now), icons.join("CursorEditor-4")).unwrap();
+        s.desktop.point("CursorEditor-4", 24).unwrap();
+        let old = s.desktop.config.join(OLD_HYPR_LUA);
+        write_file(&old, "old").unwrap();
+        assert!(s.desktop.is_applied());
+
+        s.desktop.apply(&arrow_only()).unwrap();
+        assert!(s.desktop.theme_in_use().starts_with(PREFIX));
+        assert!(!s.desktop.icons.join("CursorEditor-4").exists() && !old.exists());
+        // One that the user's configuration loads keeps working.
+        let main = s.desktop.config.join("hypr/hyprland.lua");
+        write_file(&main, "pcall(dofile, \"x/cursor-editor.lua\")\n").unwrap();
+        s.desktop.apply(&arrow_only()).unwrap();
+        assert!(s.read(&old).unwrap().contains(PREFIX));
+
+        s.desktop.restore().unwrap();
+        assert_eq!(s.desktop.theme_in_use(), "Mine");
+        assert!(!old.exists() && !s.desktop.config.join(HYPR_LUA).exists());
     }
 
     #[test]

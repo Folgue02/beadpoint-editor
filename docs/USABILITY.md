@@ -74,8 +74,9 @@ A cursor holds a separate drawing for each size.
 ## Applying and restoring
 
 - Apply in the editor also sets the pointer to the size that is open.
-- Where something has to be done by hand to keep the cursors after logging in, such as a line in
-  the Hyprland configuration, the message after applying says exactly what.
+- On Linux, **Keep my cursors after login** in the settings sets them again at login. It is off until the
+  user turns it on, and the message after applying mentions it where the desktop needs it.
+- The settings say whether that worked at the last login, never just that it is on.
 - States a package leaves empty use the system's own cursor.
 - What a system can't do gets an explanation, never a silent failure.
 

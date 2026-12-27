@@ -58,7 +58,8 @@ Name: "{autodesktop}\{#AppName}"; Filename: "{app}\beadpoint.exe"; Tasks: deskto
 [Run]
 Filename: "{app}\beadpoint.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; Flags: nowait postinstall skipifsilent
 
-; Packages and applied cursors live in %LOCALAPPDATA%\CursorEditor. Uninstalling leaves
+; Packages and applied cursors live in %LOCALAPPDATA%\Beadpoint, or CursorEditor if they were
+; there before the app was renamed. Uninstalling leaves
 ; them alone, because Windows may still be using the applied cursors.
 
 [Code]

@@ -11,15 +11,13 @@ On Windows, building needs the Visual Studio C++ tools and a Windows SDK. On Lin
 needs nothing beyond Rust: the app runs natively on Wayland (Hyprland included) and on
 X11, and applying writes an Xcursor theme to `~/.local/share/icons`, then points the
 `default` theme, GTK's settings and GSettings, `~/.Xresources` and KDE's `kcminputrc` at
-it. Under Hyprland it also runs `hyprctl setcursor`. To keep the cursors after logging in again,
-add this at the end of `hyprland.lua`, after anything else that sets `XCURSOR_THEME`:
+it. Under Hyprland it also runs `hyprctl setcursor`. Restoring puts every one of those settings
+back as it was.
 
-```lua
-pcall(dofile, os.getenv("HOME") .. "/.config/hypr/cursor-editor.lua")
-```
-
-Older versions with a `hyprland.conf` need `source = ~/.config/hypr/cursor-editor.conf` instead.
-Restoring puts every one of those settings back as it was.
+Some desktops, such as Hyprland, go back to their own cursors at login. **Keep my cursors after
+login**, in the settings, has the app start without a window (`beadpoint --keep-cursors`) to set
+yours again. It uses a systemd user service, `beadpoint-cursors.service`, or a file in
+`~/.config/autostart` where the session doesn't use systemd. It ends after 30 seconds.
 
 On macOS (13 or later) building needs Rust and Apple's command line tools
 (`xcode-select --install`). `installer/macos.sh` makes `dist/Beadpoint.app`. macOS has no
@@ -31,7 +29,7 @@ cargo run -p cursor-platform --example mac_check
 ```
 
 macOS forgets the cursors at logout. Applying adds a login helper, the app itself with
-`--keep-cursors`, as `~/Library/LaunchAgents/cursor-editor.keep-cursors.plist`. Restoring
+`--keep-cursors`, as `~/Library/LaunchAgents/beadpoint.keep-cursors.plist`. Restoring
 removes it. Handwriting, Alternate, Location and Person have no counterpart on macOS.
 
 ## Installer
@@ -77,8 +75,9 @@ needs a line in `crates/cursor-app/src/bundled.rs`.
 UI test screenshots are written to `target/tmp/shots`.
 
 Packages, Claude's iterations of them (the last 30 of each, in `history/`) and the backup of your
-original cursors are in `%LOCALAPPDATA%\CursorEditor` on Windows,
-`~/.local/share/CursorEditor` on Linux and `~/Library/Application Support/CursorEditor` on macOS. Every save in the library must go
+original cursors are in `%LOCALAPPDATA%\Beadpoint` on Windows (`CursorEditor` if it was installed
+before the app was renamed), `~/.local/share/Beadpoint` on Linux and
+`~/Library/Application Support/Beadpoint` on macOS. Every save in the library must go
 through `Library::save`, or `Library::work` for Claude's, so that neither overwrites the
 other's work without keeping it as an iteration.
 

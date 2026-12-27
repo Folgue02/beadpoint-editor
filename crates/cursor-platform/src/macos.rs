@@ -6,7 +6,7 @@
 //! program again, starts at login and applies the package once more.
 
 use crate::mac_images::{self, Native, POINTS, Strip};
-use crate::{Error, Result};
+use crate::{AtLogin, Error, Result};
 use cursor_core::{Package, Role, import, library};
 use serde::{Deserialize, Serialize};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
@@ -19,10 +19,10 @@ use std::time::{Duration, SystemTime};
 
 /// The option that starts the helper.
 pub const KEEP: &str = "--keep-cursors";
-const LABEL: &str = "cursor-editor.keep-cursors";
+const LABEL: &str = "beadpoint.keep-cursors";
 /// The user's own cursors are kept under their name with this in front. That lasts for as
 /// long as our cursors do: both are gone after logging out.
-const OWN: &str = "cursor-editor.own.";
+const OWN: &str = "beadpoint.own.";
 const ARROW: &CStr = c"com.apple.coregraphics.Arrow";
 /// These have to be put back one by one. macOS reloads all the others by itself.
 const CORE: [&CStr; 11] = [
@@ -615,6 +615,17 @@ impl Desktop {
         Ok(())
     }
 
+    pub fn at_login(&self) -> AtLogin {
+        AtLogin::NotNeeded
+    }
+    /// Does nothing: it isn't needed here.
+    pub fn set_at_login(&self, _on: bool) -> Result<()> {
+        Ok(())
+    }
+    /// Does nothing: other programs don't change the cursors here.
+    pub fn set_now(&self) -> Result<()> {
+        Ok(())
+    }
     pub fn can_restore(&self) -> bool {
         self.state().applied
     }
@@ -879,7 +890,7 @@ pub fn check() -> Result<String> {
     drawing.set(10, 20, [255, 0, 0, 255]);
     drawing.set(40, 50, [0, 128, 255, 255]);
     cursor.set_hotspot(64, 10, 20);
-    let name = c"cursor-editor.check";
+    let name = c"beadpoint.check";
     let given = to_registered(&mac_images::to_native(&cursor));
     let given = given.ok_or_else(|| Error::Other("Couldn't make images".into()))?;
     api.register(name, &given)?;

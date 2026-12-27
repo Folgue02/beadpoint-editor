@@ -355,8 +355,10 @@ fn theme_choice_is_remembered() {
         ("Dark theme", Theme::Dark),
         ("Light theme", Theme::Light),
     ] {
+        ui.click("Settings");
         ui.click(label);
         assert_eq!(ui.h.ctx.theme(), theme);
+        ui.click("Close");
     }
     let again = start_in(ui.tmp, Harness::builder(), |_| {});
     assert_eq!(again.h.ctx.theme(), Theme::Light);
@@ -935,9 +937,9 @@ fn screenshots_with_real_cursors() {
         let path = ui.h.state().entries[1].path.clone();
         ui.h.state_mut().request(Action::Edit(path.clone()));
         ui.h.run_steps(3);
-        if ui.h.query_by_label(label).is_some() {
-            ui.click(label);
-        }
+        ui.click("Settings");
+        ui.click(label);
+        ui.click("Close");
         ui.click("Busy");
         ui.h.key_press(Key::Num7);
         ui.h.run_steps(2);
@@ -1303,6 +1305,39 @@ fn pointer_size_is_set_beside_the_packages() {
     ui.h.drop_at(at + vec2(60.0, 0.0));
     ui.h.run_steps(3);
     assert!(check.pointer_size() > Some(1));
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn cursors_can_be_kept_after_login() {
+    use cursor_platform::AtLogin;
+    let tmp = tempfile::tempdir().unwrap();
+    let desktop = || Desktop::pretend(tmp.path().into(), "login");
+    let check = desktop();
+    let mut package = Package::named("Plain");
+    package.cursors.insert(Role::Arrow, Cursor::blank(32));
+    check.apply(&package).unwrap();
+    let state = egui_kittest::wgpu::create_render_state(egui_kittest::wgpu::default_wgpu_setup());
+    let renderer = egui_kittest::wgpu::WgpuTestRenderer::from_render_state(state);
+    let app = App::with_desktop(tmp.path().into(), desktop()).unwrap();
+    let mut ui = start_app(
+        tempfile::tempdir().unwrap(),
+        app,
+        Harness::builder().renderer(renderer),
+    );
+    ui.h.set_size(vec2(980.0, 600.0));
+    ui.h.run_steps(2);
+    ui.click("Settings");
+    ui.click("Keep my cursors after login");
+    assert_eq!(check.at_login(), AtLogin::Waiting);
+    ui.h.get_by_label("It starts the next time you log in.");
+    ui.click("Set them now");
+    ui.h.get_by_label("Your cursors are set");
+    ui.shot("settings");
+    ui.click("Keep my cursors after login");
+    assert_eq!(check.at_login(), AtLogin::Off);
+    ui.click("Close");
+    assert!(ui.h.query_by_label("Theme").is_none());
 }
 
 /// The library as Claude's helper sees it, and a small package in it.
