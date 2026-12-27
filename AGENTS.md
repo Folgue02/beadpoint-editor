@@ -35,6 +35,7 @@ something works on that system. Say which systems you really ran it on.
 | Applying on a system | `cursor-platform/src/{windows,linux,macos}.rs` |
 | File formats | `cursor-core/src/{cur,ani,xcursor,package}.rs` |
 | Bundled packages | `cursor-core/examples/packages/`, then regenerate as in the README |
+| The app's icon | `scripts/icon.py`, which writes all its files in `assets/` |
 | What Claude can do and is told | `cursor-mcp/src/tools.rs`, `guide.md` |
 
 ## Rules

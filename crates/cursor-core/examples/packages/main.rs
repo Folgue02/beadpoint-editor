@@ -1,6 +1,6 @@
-//! Draws the cursor packages that come with the app, and the app's icon.
+//! Draws the cursor packages that come with the app.
 //!
-//! `cargo run --release --example packages -- assets/packages assets [contact sheet folder]`
+//! `cargo run --release --example packages -- assets/packages [contact sheet folder]`
 
 mod pixel;
 mod shapes;
@@ -716,39 +716,6 @@ const PACKAGES: &[(&str, &[(&str, Draw)])] = &[
     ),
 ];
 
-/// The app's icon: the arrow on a teal tile.
-fn app_icon(folder: &Path) -> Result<(), Box<dyn std::error::Error>> {
-    let square = polygon(&[(6.0, 6.0), (26.0, 6.0), (26.0, 26.0), (6.0, 26.0)]);
-    let pointer = arrow();
-    let pointer: Shape = Rc::new(move |(x, y)| pointer(((x - 7.4) / 1.15, (y - 3.4) / 1.15)));
-    let layers = [
-        solid(&grown(square, 5.0), rgb(0x178C78)),
-        outline(&pointer, rgb(0x052E26), 1.0),
-        solid(&pointer, WHITE),
-    ];
-    let sizes = [16u32, 24, 32, 48, 64, 128, 256];
-    let mut images = Vec::new();
-    for size in sizes {
-        images.push(paint(&layers, size).to_png()?);
-    }
-    let mut out = Vec::new();
-    for v in [0u16, 1, sizes.len() as u16] {
-        out.extend(v.to_le_bytes());
-    }
-    let mut offset = 6 + 16 * sizes.len();
-    for (size, png) in sizes.iter().zip(&images) {
-        // 0 stands for 256.
-        out.extend([*size as u8, *size as u8, 0, 0, 1, 0, 32, 0]);
-        out.extend((png.len() as u32).to_le_bytes());
-        out.extend((offset as u32).to_le_bytes());
-        offset += png.len();
-    }
-    out.extend(images.concat());
-    std::fs::write(folder.join("icon.ico"), out)?;
-    std::fs::write(folder.join("icon.png"), &images[images.len() - 1])?;
-    Ok(())
-}
-
 /// Each cursor at 64 px doubled, with its real 32 px self in the corner. Then the frames
 /// of the busy cursor.
 fn contact_sheet(cursors: &CursorSet, file: &Path) -> Result<(), Box<dyn std::error::Error>> {
@@ -777,10 +744,10 @@ fn contact_sheet(cursors: &CursorSet, file: &Path) -> Result<(), Box<dyn std::er
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let [packages, assets, ..] = args.as_slice() else {
-        return Err("give the packages folder and the assets folder".into());
+    let [packages, ..] = args.as_slice() else {
+        return Err("give the packages folder".into());
     };
-    let sheets = args.get(2);
+    let sheets = args.get(1);
     std::fs::create_dir_all(packages)?;
     let draw = |(name, looks): (&str, &[(&str, Draw)])| {
         let mut styles = looks.iter().map(|(look, draw)| {
@@ -820,5 +787,5 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
             });
         }
     });
-    app_icon(Path::new(assets))
+    Ok(())
 }

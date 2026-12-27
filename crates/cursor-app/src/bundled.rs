@@ -1,6 +1,6 @@
 //! The packages that come with the app.
 //!
-//! Drawn by `cargo run --release --example packages -- assets/packages assets`.
+//! Drawn by `cargo run --release --example packages -- assets/packages`.
 
 use cursor_core::library::{self, fingerprint};
 use cursor_core::{Library, Result};

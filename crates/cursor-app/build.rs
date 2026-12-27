@@ -1,5 +1,5 @@
-//! Gives the Windows program its icon. `app.res` is compiled from `assets/app.rc`:
-//! `rc /fo app.res app.rc`
+//! Gives the Windows program its icon. `scripts/icon.py` writes `app.res`, the
+//! same as `rc /fo app.res app.rc` makes from `assets/app.rc`.
 
 fn main() {
     let var = |name| std::env::var(name).unwrap_or_default();

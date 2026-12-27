@@ -71,7 +71,7 @@ anything it drew, in any iteration.
 
 The packages in `assets/packages` are built into the app, which adds each to the library
 once, and updates those that the user hasn't changed. After changing their drawings, run
-`cargo run --release --example packages -- assets/packages assets`. A new package also
+`cargo run --release --example packages -- assets/packages`. A new package also
 needs a line in `crates/cursor-app/src/bundled.rs`.
 
 UI test screenshots are written to `target/tmp/shots`.
