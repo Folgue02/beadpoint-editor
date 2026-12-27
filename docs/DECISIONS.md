@@ -1,0 +1,102 @@
+# Decisions, and why
+
+Things that look odd or were chosen between alternatives. Check here before "fixing" one.
+Add an entry when you make such a choice.
+
+## Structure
+
+**Four crates.** `cursor-core` has formats and image operations and touches no system or
+interface, so all of it is tested without a desktop. `cursor-platform` has one `Desktop` type per
+system with the same methods. `cursor-app` is the interface and `cursor-mcp` is Claude's helper.
+
+**Files are untrusted.** Packages and cursors are downloads. Every parser checks bounds and has size
+limits.
+
+**The library is written in one place.** Saves go through `Library::save`, and Claude's through
+`Library::work`. The app and the helper run at the same time, and this keeps either from
+overwriting the other's work without keeping it as an iteration.
+
+**Bundled packages update themselves** unless the user changed them, by comparing fingerprints
+(`bundled.rs`). One that was deleted stays gone.
+
+**The app was called Cursor Editor up to 0.8.2.** Everything people see says Beadpoint. The old name stays
+where changing it would lose something of the user's: the data folder `CursorEditor`, Linux themes
+`CursorEditor-<number>`, `cursor-editor.lua` and `.conf` for Hyprland, and the names that the macOS code
+registers. `Link::carry_over` moves an old connection to Claude, and the Windows installer removes the
+old program and shortcuts. "Cursor" alone is avoided as a name because of the code editor called that.
+
+**Names in code**: *role* is a cursor state, and *style* is a variant of a package.
+
+## Interface
+
+**egui with our own controls.** `widgets.rs` and `style.rs` hold the look. Use them instead of plain egui
+buttons. egui's own keyboard zoom is off, because Ctrl and + zoom the canvas.
+
+**No vsync.** On Wayland, a window on a hidden workspace gets no frames, and with vsync the app
+would hang in the swap. Hyprland then shows "not responding". This was reproduced: a popup
+after 5 seconds with vsync, none without. `App::update` limits the frame rate instead, and
+`art::next_frame` makes up for egui subtracting its predicted frame time from delays. Without
+that it used a whole processor core.
+
+**File dialogs run on a thread**, for the same reason. On macOS they run on the main thread, which is
+the only place it allows them.
+
+**Right-drag measures.** It used to erase, and that moved to Shift + right-drag at the owner's
+wish for a ruler.
+
+**Ctrl+V with only an image** isn't reported by egui at all. The app sees the V key come up without
+having gone down, and takes that as pasting (`PasteKeys` in `editor.rs`). It also looks at the
+modifiers of the event itself, as Ctrl may be up by the end of the same frame.
+
+**The clipboard needs `wayland-data-control`** in `arboard`. Without it images are looked for through X11.
+
+## Sizes
+
+**Changes are compared with the checkpoint, not the last step.** A line or selection being dragged would
+otherwise leave marks in the other sizes along the way (`Document::amend_bitmap`).
+
+**Enlarging keeps hard edges for pasted pixels, shrinking smooths.** `Bitmap::resized` smooths unless
+it enlarges by a whole number.
+
+**The editor opens at the pointer's size, not the largest.** Apply also sets the pointer's size, so
+opening at the largest would give everyone a 128 px pointer.
+
+## Linux
+
+**Many places are written**, as there is no single setting: the `default` theme, GTK's files and
+GSettings, `~/.Xresources`, KDE, and Hyprland. All are saved first and put back by Restore.
+
+**A new theme name for every apply** (`CursorEditor-<number>`), or programs don't notice the change.
+
+**Hyprland 0.57 is set up in Lua** and doesn't read the older format. Both files are written. The
+user's own configuration is never edited: the app shows the line to add.
+
+## macOS
+
+> Written on Linux. It compiles for macOS, but as of 27 December 2026 it has **never been run on a Mac**.
+> Start with `cargo run -p cursor-platform --example mac_check`.
+
+**Private functions.** Apple has no public way to change the system's cursors. They are looked up at
+run time, so that a macOS without them gives a message instead of an app that won't start.
+
+**The order of the arguments** of `CGSRegisterCursorWithImages` differs between published headers. We use
+the order that a working program calls it with: size, hotspot, frame count, duration, images, seed.
+
+**The pointer's scale** is 32 bits in one header and 64 in another. `Api::scale` works out which.
+
+**The user's own cursors are kept in the window server** under names of ours. They last exactly as long as
+ours do, which also tells whether ours are on in this login.
+
+**A login helper** is the app itself with `--keep-cursors`, because macOS forgets cursors at logout.
+
+**No code from other cursor apps.** Mousecape doesn't allow commercial use and MaCursor is under the GPL.
+Only facts were taken from them: names of functions and cursors. Keep it that way.
+
+## License
+
+**All rights reserved, with the source to read.** That is the owner's wish: no copying and no
+changes. Dependencies must therefore not be under the GPL or alike. `cargo deny check licenses` checks
+it with `deny.toml`. `option-ext` is under MPL-2.0, which only covers its own files.
+
+**Bundled packages are "Personal use only".** They were marked CC0, which allows everything and
+contradicts the license.

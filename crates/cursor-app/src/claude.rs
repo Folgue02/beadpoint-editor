@@ -1,0 +1,528 @@
+//! Connecting the user's own Claude, so it can make packages.
+
+use crate::style::colors;
+use crate::widgets::{self, icon};
+use cursor_core::library;
+use cursor_platform::{DESKTOP_SEEN, FOR_DESKTOP};
+use eframe::egui::*;
+use serde_json::{Value, json};
+use std::io::{Cursor, ErrorKind, Write};
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use zip::{ZipWriter, write::SimpleFileOptions};
+
+#[cfg(windows)]
+const HELPER: &str = "beadpoint-mcp.exe";
+#[cfg(not(windows))]
+const HELPER: &str = "beadpoint-mcp";
+pub const EXTENSION: &str = "mcpb";
+
+/// The program that gives Claude its tools. It is installed beside this one.
+pub fn helper() -> Option<PathBuf> {
+    let path = std::env::current_exe().ok()?.with_file_name(HELPER);
+    path.exists().then_some(path)
+}
+
+/// Where Claude for desktop keeps its settings, if it is installed.
+#[cfg(not(windows))]
+pub fn find_settings() -> Option<PathBuf> {
+    let folder = dirs::config_dir()?.join("Claude");
+    folder
+        .is_dir()
+        .then(|| folder.join("claude_desktop_config.json"))
+}
+
+#[cfg(windows)]
+pub fn find_settings() -> Option<PathBuf> {
+    // The packaged edition of Claude sees its own copy of this folder.
+    let packages = PathBuf::from(std::env::var_os("LOCALAPPDATA")?).join("Packages");
+    let packaged = std::fs::read_dir(packages).into_iter().flatten().flatten();
+    let packaged = packaged
+        .filter(|i| i.file_name().to_string_lossy().starts_with("Claude_"))
+        .map(|i| i.path().join(r"LocalCache\Roaming\Claude"));
+    let normal = PathBuf::from(std::env::var_os("APPDATA")?).join("Claude");
+    let folder = packaged.chain([normal]).find(|p| p.is_dir())?;
+    Some(folder.join("claude_desktop_config.json"))
+}
+
+type AnyError = Box<dyn std::error::Error + Send + Sync>;
+
+const SERVERS: &str = "mcpServers";
+const NAME: &str = "beadpoint";
+/// What it was called before, up to version 0.8.2.
+const OLD_NAME: &str = "cursor-editor";
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Status {
+    NoClaude,
+    NotConnected,
+    /// It was connected, but Claude has since written its settings without it.
+    Lost,
+    /// Claude reads its settings when it starts.
+    NeedsRestart,
+    Connected,
+}
+
+/// The connection to Claude for desktop: an entry in its settings.
+pub struct Link {
+    /// Claude's settings file. `None` if it isn't installed.
+    pub settings: Option<PathBuf>,
+    /// The program that Claude talks to. `None` if it is missing.
+    pub helper: Option<PathBuf>,
+    data_dir: PathBuf,
+}
+
+impl Link {
+    /// Not looking for Claude yet, so that tests never find the real one.
+    pub fn new(data_dir: PathBuf) -> Self {
+        Self {
+            settings: None,
+            helper: None,
+            data_dir,
+        }
+    }
+
+    /// Notes that the user asked to connect.
+    fn wanted_file(&self) -> PathBuf {
+        self.data_dir.join("claude-connect")
+    }
+    fn seen_file(&self) -> PathBuf {
+        self.data_dir.join(DESKTOP_SEEN)
+    }
+
+    fn entry(&self) -> Option<Value> {
+        let helper = self.helper.as_ref()?.to_str()?;
+        Some(json!({ "command": helper, "args": [FOR_DESKTOP] }))
+    }
+
+    pub fn status(&self) -> Status {
+        let Some(settings) = &self.settings else {
+            return Status::NoClaude;
+        };
+        let there = read(settings).ok().map(|s| s[SERVERS][NAME].clone());
+        let ours = self.entry();
+        if ours.is_none() || there != ours {
+            return if self.wanted_file().exists() {
+                Status::Lost
+            } else {
+                Status::NotConnected
+            };
+        }
+        if self.seen_file().exists() {
+            Status::Connected
+        } else {
+            Status::NeedsRestart
+        }
+    }
+
+    pub fn connect(&self) -> Result<(), AnyError> {
+        let settings = self.settings.as_ref().ok_or("Claude isn't installed")?;
+        let entry = self.entry().ok_or("The Claude helper is missing")?;
+        let mut all = read(settings)?;
+        let servers = all
+            .as_object_mut()
+            .expect("read makes sure")
+            .entry(SERVERS)
+            .or_insert_with(|| json!({}));
+        let servers = servers.as_object_mut().ok_or(NOT_UNDERSTOOD)?;
+        servers.insert(NAME.into(), entry);
+        self.write(settings, &all)?;
+        // What Claude did before says nothing about this time.
+        if let Err(e) = std::fs::remove_file(self.seen_file())
+            && e.kind() != ErrorKind::NotFound
+        {
+            return Err(e.into());
+        }
+        Ok(std::fs::write(self.wanted_file(), "")?)
+    }
+
+    /// Move a connection made under the app's old name to this one.
+    pub fn carry_over(&self) -> Result<(), AnyError> {
+        let (Some(settings), Some(entry)) = (&self.settings, self.entry()) else {
+            return Ok(());
+        };
+        let mut all = read(settings)?;
+        let Some(servers) = all.get_mut(SERVERS).and_then(Value::as_object_mut) else {
+            return Ok(());
+        };
+        let old = servers.get(OLD_NAME).and_then(|e| e["command"].as_str());
+        if !old.is_some_and(|c| c.contains("cursor-editor-mcp")) {
+            return Ok(());
+        }
+        servers.shift_remove(OLD_NAME);
+        servers.entry(NAME).or_insert(entry);
+        self.write(settings, &all)?;
+        // Claude has to start the new helper first.
+        match std::fs::remove_file(self.seen_file()) {
+            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
+    }
+
+    pub fn disconnect(&self) -> Result<(), AnyError> {
+        if let Some(settings) = &self.settings {
+            let mut all = read(settings)?;
+            if let Some(servers) = all[SERVERS].as_object_mut()
+                && [NAME, OLD_NAME].map(|n| servers.shift_remove(n)) != [None, None]
+            {
+                self.write(settings, &all)?;
+            }
+        }
+        for file in [self.wanted_file(), self.seen_file()] {
+            if let Err(e) = std::fs::remove_file(file)
+                && e.kind() != ErrorKind::NotFound
+            {
+                return Err(e.into());
+            }
+        }
+        Ok(())
+    }
+
+    fn write(&self, settings: &Path, all: &Value) -> Result<(), AnyError> {
+        if settings.exists() {
+            let backup = self.data_dir.join("claude-settings-backup.json");
+            std::fs::copy(settings, backup)?;
+        }
+        Ok(library::write_whole(
+            settings,
+            &serde_json::to_vec_pretty(all)?,
+        )?)
+    }
+}
+
+const NOT_UNDERSTOOD: &str = "Claude's settings file has something in it that this app doesn't \
+                              understand, so it was left alone";
+
+/// Claude's settings, which are always an object.
+fn read(settings: &Path) -> Result<Value, AnyError> {
+    let text = match std::fs::read_to_string(settings) {
+        Ok(text) => text,
+        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(json!({})),
+        Err(e) => return Err(e.into()),
+    };
+    // Some editors put an invisible mark at the start.
+    let text = text.trim_start_matches('\u{feff}');
+    if text.trim().is_empty() {
+        return Ok(json!({}));
+    }
+    match serde_json::from_str(text) {
+        Ok(all @ Value::Object(_)) => Ok(all),
+        _ => Err(NOT_UNDERSTOOD.into()),
+    }
+}
+
+/// What to ask Claude for.
+pub fn examples(ui: &mut Ui) {
+    let muted = colors(ui.ctx()).muted;
+    for idea in [
+        "Make me a frosty blue cursor package, with a turning snowflake for busy.",
+        "Give me three takes on the arrow as variants, so I can pick one.",
+        "I liked iteration 2 more. Go on from that one, and only make the hand rounder.",
+    ] {
+        ui.add(Label::new(RichText::new(format!("\"{idea}\"")).color(muted)).wrap());
+    }
+    ui.add_space(4.0);
+    let limits = "Claude can add and change packages, but can't delete them or apply them \
+                      to your desktop. That stays with you.";
+    ui.add(Label::new(limits).wrap());
+}
+
+/// The open window.
+pub struct Window {
+    status: Status,
+    checked: Instant,
+    copied: bool,
+    error: Option<String>,
+}
+
+pub enum Outcome {
+    Close,
+    SaveFile,
+}
+
+impl Window {
+    pub fn new(link: &Link) -> Self {
+        Self {
+            status: link.status(),
+            checked: Instant::now(),
+            copied: false,
+            error: None,
+        }
+    }
+
+    fn did(&mut self, link: &Link, result: Result<(), AnyError>) {
+        self.error = result.err().map(|e| e.to_string());
+        self.status = link.status();
+        self.checked = Instant::now();
+    }
+
+    pub fn ui(&mut self, ctx: &Context, link: &Link) -> Option<Outcome> {
+        // It changes when Claude starts, or writes its settings.
+        if self.checked.elapsed() >= Duration::from_secs(1) {
+            self.status = link.status();
+            self.checked = Instant::now();
+        }
+        let height = ctx.content_rect().height() - 60.0;
+        let modal = Modal::new(Id::new("claude")).show(ctx, |ui| {
+            ui.set_width(470.0);
+            // Else it is held to the space below the top of the window as it was last.
+            ui.set_max_height(height);
+            let area = ScrollArea::vertical().max_height(height - 40.0);
+            let out = area.show(ui, |ui| self.content(ui, link)).inner;
+            ui.add_space(8.0);
+            let close = widgets::button(ui, icon::X, "Close").clicked();
+            if close { Some(Outcome::Close) } else { out }
+        });
+        if modal.should_close() {
+            return Some(Outcome::Close);
+        }
+        modal.inner
+    }
+
+    fn content(&mut self, ui: &mut Ui, link: &Link) -> Option<Outcome> {
+        ui.heading("Make packages with Claude");
+        let about = "Connect your own Claude, then ask it for cursors. It draws them into \
+                         your packages, looks at the result and improves it. You see every step \
+                         here, and can compare its iterations.";
+        ui.add(Label::new(about).wrap());
+        ui.add_space(10.0);
+        let mut out = None;
+        if let Some(helper) = &link.helper {
+            self.connection(ui, link);
+            ui.add_space(10.0);
+            ui.strong("Then ask for something like");
+            examples(ui);
+            ui.add_space(6.0);
+            CollapsingHeader::new("Other ways to connect").show(ui, |ui| {
+                out = self.other_ways(ui, helper);
+            });
+        } else {
+            let text = "The part that connects to Claude is missing. Installing Beadpoint \
+                            again brings it back.";
+            let danger = colors(ui.ctx()).danger;
+            ui.add(Label::new(RichText::new(text).color(danger)).wrap());
+        }
+        out
+    }
+
+    fn connection(&mut self, ui: &mut Ui, link: &Link) {
+        let c = colors(ui.ctx());
+        let (symbol, color, title, about) = match self.status {
+            Status::NoClaude => (
+                icon::WARNING_CIRCLE,
+                c.muted,
+                "Claude for desktop isn't installed",
+                "Install it and sign in, then open this window again.",
+            ),
+            Status::NotConnected => (
+                icon::PLUGS,
+                c.muted,
+                "Not connected",
+                "This adds Beadpoint to the tools in Claude for desktop.",
+            ),
+            Status::Lost => (
+                icon::WARNING_CIRCLE,
+                c.danger,
+                "The connection was removed",
+                "Claude saved its settings without it. Quit Claude first, then connect again.",
+            ),
+            Status::NeedsRestart => (
+                icon::ARROWS_CLOCKWISE,
+                c.accent,
+                "Restart Claude to finish",
+                "Right-click Claude's icon near the clock and choose Quit. Closing its window \
+                 isn't enough. Then open Claude again.",
+            ),
+            Status::Connected => (
+                icon::CHECK_CIRCLE,
+                c.accent,
+                "Connected",
+                "Claude can use Beadpoint. Ask it for a package in a new chat.",
+            ),
+        };
+        Frame::new()
+            .stroke(Stroke::new(1.0, c.line))
+            .corner_radius(4)
+            .inner_margin(12)
+            .show(ui, |ui| {
+                ui.set_width(ui.available_width());
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(symbol).size(20.0).color(color));
+                    ui.label(RichText::new(title).size(15.0));
+                });
+                ui.add(Label::new(RichText::new(about).color(c.muted)).wrap());
+                ui.add_space(6.0);
+                match self.status {
+                    Status::NoClaude => {
+                        ui.hyperlink_to("Get Claude", "https://claude.ai/download");
+                    }
+                    Status::NotConnected | Status::Lost => {
+                        if widgets::primary_button(ui, icon::PLUGS, "Connect to Claude").clicked() {
+                            self.did(link, link.connect());
+                        }
+                    }
+                    Status::NeedsRestart | Status::Connected => {
+                        if widgets::button(ui, icon::X, "Disconnect").clicked() {
+                            self.did(link, link.disconnect());
+                        }
+                    }
+                }
+                if let Some(e) = &self.error {
+                    ui.add(Label::new(RichText::new(e).color(c.danger)).wrap());
+                }
+            });
+    }
+
+    fn other_ways(&mut self, ui: &mut Ui, helper: &Path) -> Option<Outcome> {
+        ui.strong("Claude Code");
+        ui.label("Run this command once in a terminal:");
+        let command = command(helper);
+        let code = RichText::new(&command).monospace().size(11.5);
+        ui.add(Label::new(code).wrap());
+        let (symbol, text) = if self.copied {
+            (icon::CHECK, "Copied")
+        } else {
+            (icon::COPY, "Copy command")
+        };
+        if widgets::button(ui, symbol, text).clicked() {
+            ui.ctx().copy_text(command);
+            self.copied = true;
+        }
+        ui.add_space(6.0);
+        ui.strong("Extension file");
+        let about = "If the button above doesn't work: in Claude, open Settings > Extensions > \
+                     Advanced settings > Install Extension, and pick this file.";
+        ui.add(Label::new(about).wrap());
+        let save = widgets::button(ui, icon::DOWNLOAD_SIMPLE, "Save extension file...");
+        save.clicked().then_some(Outcome::SaveFile)
+    }
+}
+
+fn command(helper: &Path) -> String {
+    let path = helper.display();
+    format!("claude mcp add --scope user beadpoint -- \"{path}\"")
+}
+
+/// Everything Claude for desktop needs, in one file it can install.
+pub fn extension(helper: &Path) -> Result<Vec<u8>, AnyError> {
+    let inside = format!("server/{HELPER}");
+    let manifest = json!({
+        "manifest_version": "0.3",
+        "name": "beadpoint",
+        "display_name": "Beadpoint",
+        "version": env!("CARGO_PKG_VERSION"),
+        "description": "Make and edit Windows cursor packages in Beadpoint",
+        "author": { "name": "Beadpoint" },
+        "icon": "icon.png",
+        "server": {
+            "type": "binary",
+            "entry_point": inside,
+            "mcp_config": { "command": format!("${{__dirname}}/{inside}"), "args": [] },
+        },
+        "tools_generated": true,
+        "compatibility": { "platforms": ["win32"] },
+    });
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    let options = SimpleFileOptions::default();
+    zip.start_file("manifest.json", options)?;
+    zip.write_all(&serde_json::to_vec_pretty(&manifest)?)?;
+    zip.start_file("icon.png", options)?;
+    zip.write_all(include_bytes!("../../../assets/icon.png"))?;
+    zip.start_file(inside, options)?;
+    zip.write_all(&std::fs::read(helper)?)?;
+    Ok(zip.finish()?.into_inner())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link(settings: Option<&str>) -> (tempfile::TempDir, Link) {
+        let tmp = tempfile::tempdir().unwrap();
+        let file = tmp.path().join("claude_desktop_config.json");
+        if let Some(text) = settings {
+            std::fs::write(&file, text).unwrap();
+        }
+        let mut link = Link::new(tmp.path().into());
+        link.settings = Some(file);
+        link.helper = Some(r"C:\Some where\beadpoint-mcp.exe".into());
+        (tmp, link)
+    }
+    fn text(link: &Link) -> String {
+        std::fs::read_to_string(link.settings.as_ref().unwrap()).unwrap()
+    }
+
+    #[test]
+    fn connecting_leaves_everything_else_as_it_was() {
+        let before = r#"{"z":{"on":true},"mcpServers":{"other":{"command":"x","env":{"K":"v"}}},"a":[1,2.5,"\u00e9"]}"#;
+        let (tmp, link) = link(Some(before));
+        assert_eq!(link.status(), Status::NotConnected);
+        link.connect().unwrap();
+        assert_eq!(link.status(), Status::NeedsRestart);
+        let all: Value = serde_json::from_str(&text(&link)).unwrap();
+        let ours = &all["mcpServers"]["beadpoint"];
+        assert_eq!(ours["command"], r"C:\Some where\beadpoint-mcp.exe");
+        let backup = tmp.path().join("claude-settings-backup.json");
+        assert_eq!(std::fs::read_to_string(backup).unwrap(), before);
+
+        // The helper says when Claude has started it.
+        std::fs::write(tmp.path().join(DESKTOP_SEEN), "").unwrap();
+        assert_eq!(link.status(), Status::Connected);
+
+        link.disconnect().unwrap();
+        assert_eq!(link.status(), Status::NotConnected);
+        let after: Value = serde_json::from_str(&text(&link)).unwrap();
+        // The same, in the same order.
+        assert_eq!(after.to_string(), before.replace("\\u00e9", "\u{e9}"));
+    }
+
+    #[test]
+    fn a_connection_from_before_the_rename_moves_over() {
+        let old = r#"{"mcpServers":{"other":{"command":"x"},"cursor-editor":{"command":"/a/cursor-editor-mcp","args":["--for-desktop"]}}}"#;
+        let (tmp, link) = link(Some(old));
+        std::fs::write(tmp.path().join("claude-connect"), "").unwrap();
+        std::fs::write(tmp.path().join(DESKTOP_SEEN), "").unwrap();
+        assert_eq!(link.status(), Status::Lost);
+        link.carry_over().unwrap();
+        assert_eq!(link.status(), Status::NeedsRestart);
+        let all: Value = serde_json::from_str(&text(&link)).unwrap();
+        let names: Vec<_> = all[SERVERS].as_object().unwrap().keys().collect();
+        assert_eq!(names, ["other", "beadpoint"]);
+
+        // Someone else's by that name, or none at all, stays as it is.
+        for other in [
+            r#"{"mcpServers":{"cursor-editor":{"command":"npx"}}}"#,
+            "{}",
+        ] {
+            std::fs::write(link.settings.as_ref().unwrap(), other).unwrap();
+            link.carry_over().unwrap();
+            assert_eq!(text(&link), other);
+        }
+    }
+
+    #[test]
+    fn notices_when_claude_drops_it() {
+        let (_tmp, link) = link(Some("{}"));
+        link.connect().unwrap();
+        std::fs::write(link.settings.as_ref().unwrap(), "{}").unwrap();
+        assert_eq!(link.status(), Status::Lost);
+        link.connect().unwrap();
+        assert_eq!(link.status(), Status::NeedsRestart);
+    }
+
+    #[test]
+    fn settings_it_cannot_read_are_left_alone() {
+        for odd in ["{ oops", "[1]", r#"{"mcpServers":[]}"#] {
+            let (_tmp, link) = link(Some(odd));
+            assert!(link.connect().is_err());
+            assert_eq!(text(&link), odd);
+            assert_eq!(link.status(), Status::NotConnected);
+        }
+        // None yet, or an empty one, is fine.
+        for start in [None, Some(""), Some("\u{feff}{}")] {
+            let (_tmp, link) = link(start);
+            link.connect().unwrap();
+            assert_eq!(link.status(), Status::NeedsRestart);
+        }
+    }
+}

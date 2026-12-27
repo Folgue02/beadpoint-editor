@@ -1,0 +1,100 @@
+# Beadpoint
+
+Draw, preview, import, export and apply cursors on Windows, Linux and macOS.
+
+```
+cargo run --release      # start the app
+cargo test --workspace   # headless: opens no window, never touches your live cursors
+```
+
+On Windows, building needs the Visual Studio C++ tools and a Windows SDK. On Linux it
+needs nothing beyond Rust: the app runs natively on Wayland (Hyprland included) and on
+X11, and applying writes an Xcursor theme to `~/.local/share/icons`, then points the
+`default` theme, GTK's settings and GSettings, `~/.Xresources` and KDE's `kcminputrc` at
+it. Under Hyprland it also runs `hyprctl setcursor`. To keep the cursors after logging in again,
+add this at the end of `hyprland.lua`, after anything else that sets `XCURSOR_THEME`:
+
+```lua
+pcall(dofile, os.getenv("HOME") .. "/.config/hypr/cursor-editor.lua")
+```
+
+Older versions with a `hyprland.conf` need `source = ~/.config/hypr/cursor-editor.conf` instead.
+Restoring puts every one of those settings back as it was.
+
+On macOS (13 or later) building needs Rust and Apple's command line tools
+(`xcode-select --install`). `installer/macos.sh` makes `dist/Beadpoint.app`. macOS has no
+public way to change its cursors, so this uses private functions, found when the app
+runs. To see whether a version of macOS still has them, without changing anything visible:
+
+```
+cargo run -p cursor-platform --example mac_check
+```
+
+macOS forgets the cursors at logout. Applying adds a login helper, the app itself with
+`--keep-cursors`, as `~/Library/LaunchAgents/cursor-editor.keep-cursors.plist`. Restoring
+removes it. Handwriting, Alternate, Location and Person have no counterpart on macOS.
+
+## Installer
+
+1. Raise `version` in `Cargo.toml`.
+2. Run `powershell -ExecutionPolicy Bypass -File installer/build.ps1`. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
+3. Share `dist/Beadpoint-<version>-setup.exe`.
+
+Running a newer installer updates the app in place. Packages and settings are kept, also
+after uninstalling. Never change `AppId` in `installer/beadpoint.iss`: it is how
+Windows recognises an update.
+
+## Claude
+
+`beadpoint-mcp` is a Model Context Protocol server over standard input and output. It
+works on the same library as the app, which notices its changes within a second. **Make
+with Claude** in the app connects it, by adding an entry to the settings of Claude for
+desktop (`crates/cursor-app/src/claude.rs`). The advice Claude reads about drawing
+is in `crates/cursor-mcp/src/guide.md`. To try it on a separate folder:
+
+```
+claude mcp add cursor-test -- target/release/beadpoint-mcp --data-dir some/folder
+```
+
+Its tools can't delete packages or apply them to the desktop. Drawings are kept in
+`drawings/` by a fingerprint of the cursor's pixels, so Claude can get back the SVG of
+anything it drew, in any iteration.
+
+## Code
+
+| Crate | What it does |
+|---|---|
+| `cursor-core` | `.cursorpack` format, `.cur`/`.ani` and Xcursor conversion, image operations |
+| `cursor-platform` | Applies cursors to the desktop (Windows registry, Linux Xcursor themes, the macOS window server) and restores the originals |
+| `cursor-app` | The egui editor |
+| `cursor-mcp` | `beadpoint-mcp`, which lets Claude make packages (see below) |
+
+The packages in `assets/packages` are built into the app, which adds each to the library
+once, and updates those that the user hasn't changed. After changing their drawings, run
+`cargo run --release --example packages -- assets/packages assets`. A new package also
+needs a line in `crates/cursor-app/src/bundled.rs`.
+
+UI test screenshots are written to `target/tmp/shots`.
+
+Packages, Claude's iterations of them (the last 30 of each, in `history/`) and the backup of your
+original cursors are in `%LOCALAPPDATA%\CursorEditor` on Windows,
+`~/.local/share/CursorEditor` on Linux and `~/Library/Application Support/CursorEditor` on macOS. Every save in the library must go
+through `Library::save`, or `Library::work` for Claude's, so that neither overwrites the
+other's work without keeping it as an iteration.
+
+A `.cursorpack` is a zip with a `manifest.json`, an optional `icon.png`, and
+`cursors/<state>/<size>/<frame>.png`. Further variants of the package are in
+`variants/<number>/cursors/...`; the code calls these styles.
+
+## Working on it
+
+How the interface should behave is in [docs/USABILITY.md](docs/USABILITY.md), the reasons behind
+unusual choices in [docs/DECISIONS.md](docs/DECISIONS.md), and instructions for coding agents in
+[AGENTS.md](AGENTS.md).
+
+## License
+
+Copyright (c) 2026 Folgue02. All rights reserved. This is not open source: you may read the
+source and use released builds, but not copy, change or share it. See [LICENSE](LICENSE). The
+components by others that it contains are in [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+Pull requests are not accepted. Problems can be reported as issues.

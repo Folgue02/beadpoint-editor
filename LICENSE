@@ -1,0 +1,62 @@
+Beadpoint License
+
+Copyright (c) 2026 Folgue02. All rights reserved.
+
+"The Software" means everything in this repository and every released build of
+it: source code, documentation, drawings, cursor packages and icons. It leaves
+out third-party components, which are covered by section 5.
+
+The Software is not open source. It is made available to be read, and its
+released builds to be used, under these terms.
+
+1. What you may do
+
+   a. Read the source code where the copyright holder has published it.
+   b. Download, install and run unmodified builds that the copyright holder has
+      released, on devices that you use, and make the copies that this needs,
+      including a backup.
+   c. Use the cursor packages that come with the Software on your own devices,
+      and edit them with the Software for your own use.
+
+2. What you may not do without written permission
+
+   a. Copy the Software, in whole or in part, other than as section 1 allows.
+   b. Modify, adapt, translate or build upon the Software, or use parts of it in
+      other works, other than as section 1(c) allows.
+   c. Publish, share, sublicense, rent, lend or sell the Software, or the cursor
+      packages that come with it, whether modified or not.
+   d. Remove or change copyright and license notices.
+
+3. What you make is yours
+
+   The copyright holder claims no rights in cursors and packages that you create
+   with the Software, except for any parts taken from the packages that come
+   with it.
+
+4. Rights you have anyway
+
+   Nothing here limits rights that the law gives you and that can't be waived by
+   agreement, or those that the terms of the service hosting this repository
+   give its users, such as viewing and forking a public repository on GitHub.
+   Such a fork gives no further rights to use, change or share the Software.
+
+5. Third-party components
+
+   The Software uses components by others, under their own licenses. Those apply
+   to them instead of this one, and are listed in THIRD_PARTY_LICENSES.md.
+
+6. Ending
+
+   Your permission under section 1 ends if you break these terms. You must then
+   delete your copies of the Software.
+
+7. No warranty
+
+   THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+   IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+   FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. TO THE EXTENT THE LAW
+   ALLOWS, THE COPYRIGHT HOLDER IS NOT LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+   LIABILITY ARISING FROM THE SOFTWARE OR ITS USE.
+
+Permission for anything else can be requested from the copyright holder through
+the GitHub account that publishes this repository.

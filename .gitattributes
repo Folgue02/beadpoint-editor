@@ -1,0 +1,6 @@
+* text=auto
+*.sh text eol=lf
+*.ps1 text eol=crlf
+*.cursorpack binary
+*.res binary
+THIRD_PARTY_LICENSES.md linguist-generated
