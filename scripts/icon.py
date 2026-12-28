@@ -138,6 +138,10 @@ def res(images):
 def main():
     folder = pathlib.Path(sys.argv[1]) if len(sys.argv) > 1 else ROOT / "assets"
     images = [(size, render(size)) for size in SIZES]
+    # Linux menus take the size they need, and the drawing for any other.
+    (folder / "icons").mkdir(exist_ok=True)
+    for size, png in images:
+        (folder / "icons" / f"{size}.png").write_bytes(png)
     (folder / "icon.svg").write_text(large() + "\n")
     (folder / "icon.png").write_bytes(images[-1][1])
     (folder / "icon.ico").write_bytes(ico(images))

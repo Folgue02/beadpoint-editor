@@ -87,6 +87,10 @@ emptied at logout: no note after a login means that the desktop never started it
 `XCURSOR_THEME` again (seen on 0.57.2). Few programs still draw the pointer themselves, so the helper
 doesn't stay for that. `hyprctl eval` changes the variable without touching a file.
 
+**Packages are built on GitHub, on its oldest Ubuntu.** A program needs a system at least as new as the one it
+was built on, and one built on Arch would only run on Arch. nfpm makes all three kinds from one file.
+There is no Flatpak: its sandbox keeps the app from changing the desktop's cursors.
+
 ## macOS
 
 > Written on Linux. It compiles for macOS, but as of 27 December 2026 it has **never been run on a Mac**.

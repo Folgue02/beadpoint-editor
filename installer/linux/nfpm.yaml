@@ -1,0 +1,82 @@
+# Makes the packages for Arch, Debian and Fedora: see build.sh, which fills in the version
+# and gathers the files. The libraries are listed by hand, as the app only loads them once it
+# runs, where tools that work out what a program needs can't see them.
+name: beadpoint
+arch: amd64
+platform: linux
+version: ${VERSION}
+version_schema: semver
+release: 1
+section: graphics
+priority: optional
+maintainer: Folgue02 <45143160+Folgue02@users.noreply.github.com>
+description: |
+  Draw, preview and apply mouse cursors.
+  Beadpoint makes cursor packages for Windows, Linux and macOS, and puts them on your desktop.
+homepage: https://github.com/Folgue02/beadpoint-editor
+license: LicenseRef-Beadpoint
+umask: 0o022
+
+contents:
+  - src: dist/linux/root/
+    dst: /usr
+    type: tree
+  # Where Arch wants it. The others look in /usr/share/doc.
+  - src: LICENSE
+    dst: /usr/share/licenses/beadpoint/LICENSE
+    packager: archlinux
+  - src: LICENSE
+    dst: /usr/share/doc/beadpoint/copyright
+    packager: deb
+
+overrides:
+  archlinux:
+    depends:
+      - glibc
+      - gcc-libs
+      - glib2
+      - libglvnd
+      - libx11
+      - libxcursor
+      - libxi
+      - libxkbcommon
+      - libxkbcommon-x11
+      - libxrender
+      - wayland
+  deb:
+    depends:
+      - libc6 (>= 2.35)
+      - libgcc-s1
+      - libegl1
+      - libgl1
+      - libwayland-client0
+      - libwayland-egl1
+      - libx11-6
+      - libx11-xcb1
+      - libxcursor1
+      - libxi6
+      - libxkbcommon0
+      - libxkbcommon-x11-0
+      - libxrender1
+    recommends:
+      - libglib2.0-bin
+      - x11-xserver-utils
+      - xdg-desktop-portal
+  rpm:
+    # By library, as Fedora and openSUSE name their packages differently.
+    depends:
+      - libc.so.6(GLIBC_2.35)(64bit)
+      - libgcc_s.so.1()(64bit)
+      - libEGL.so.1()(64bit)
+      - libGL.so.1()(64bit)
+      - libwayland-client.so.0()(64bit)
+      - libwayland-egl.so.1()(64bit)
+      - libX11.so.6()(64bit)
+      - libX11-xcb.so.1()(64bit)
+      - libXcursor.so.1()(64bit)
+      - libXi.so.6()(64bit)
+      - libxkbcommon.so.0()(64bit)
+      - libxkbcommon-x11.so.0()(64bit)
+      - libXrender.so.1()(64bit)
+    recommends:
+      - xdg-desktop-portal

@@ -1,0 +1,81 @@
+# Builds the Linux packages, so that nobody's own computer has to. They can be downloaded
+# from the run's page. A tag such as v0.9.0 also puts them in a draft release, which is
+# only public once somebody publishes it.
+name: Linux packages
+
+on:
+  push:
+    branches: [master]
+    paths:
+      - .github/workflows/linux.yml
+      - installer/linux/**
+      - Cargo.toml
+      - Cargo.lock
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  NFPM: 2.49.2
+  NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
+
+jobs:
+  build:
+    # The oldest there is: programs built here also run on anything newer.
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Check that the tag is the version
+        if: github.ref_type == 'tag'
+        run: grep -qx "version = \"${GITHUB_REF_NAME#v}\"" Cargo.toml
+      - name: Get Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      - name: Get nfpm
+        run: |
+          file=nfpm_${NFPM}_Linux_x86_64.tar.gz
+          curl -fsSLO "https://github.com/goreleaser/nfpm/releases/download/v$NFPM/$file"
+          echo "$NFPM_SHA256  $file" | sha256sum --check
+          mkdir -p "$HOME/.local/bin"
+          tar -xzf "$file" -C "$HOME/.local/bin" nfpm
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      # The interface's tests need a graphics card, or something that acts like one.
+      - name: Test
+        run: cargo test --locked -p cursor-core -p cursor-platform -p cursor-mcp
+      - name: Build
+        run: installer/linux/build.sh
+      - name: Try the packages
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -yq ./dist/linux/*.deb desktop-file-utils
+          desktop-file-validate /usr/share/applications/beadpoint.desktop
+          test -x /usr/bin/beadpoint
+          request='{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}'
+          echo "$request" | beadpoint-mcp --data-dir "$RUNNER_TEMP/data" | grep Beadpoint
+          docker run --rm -v "$PWD/dist/linux:/p" archlinux sh -c \
+            'pacman -Syu --noconfirm >/dev/null && pacman -U --noconfirm /p/*.pkg.tar.zst && test -x /usr/bin/beadpoint && ! ldd /usr/bin/beadpoint | grep "not found"'
+          docker run --rm -v "$PWD/dist/linux:/p" fedora sh -c \
+            'dnf install -y /p/*.rpm && test -x /usr/bin/beadpoint && ! ldd /usr/bin/beadpoint | grep "not found"'
+      - uses: actions/upload-artifact@v7
+        with:
+          name: beadpoint-linux
+          path: dist/linux/*
+          if-no-files-found: error
+
+  release:
+    if: github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: beadpoint-linux
+          path: files
+      - name: Make a draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" files/* --repo "$GITHUB_REPOSITORY" --draft --title "Beadpoint ${GITHUB_REF_NAME#v}"

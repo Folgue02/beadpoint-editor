@@ -38,6 +38,7 @@ something works on that system. Say which systems you really ran it on.
 | File formats | `cursor-core/src/{cur,ani,xcursor,package}.rs` |
 | Bundled packages | `cursor-core/examples/packages/`, then regenerate as in the README |
 | The app's icon | `scripts/icon.py`, which writes all its files in `assets/` |
+| Linux packages and the menu entry | `installer/linux/`, built by `.github/workflows/linux.yml` |
 | What Claude can do and is told | `cursor-mcp/src/tools.rs`, `guide.md` |
 
 ## Rules
@@ -60,7 +61,7 @@ something works on that system. Say which systems you really ran it on.
 
 - Windows: released through the installer, up to 0.8.2. Later changes compile for it but haven't been
   run on it.
-- Linux: run on Hyprland. Other desktops and X11 are untried. There is no package or installer yet.
+- Linux: run on Hyprland. Other desktops and X11 are untried. Packages are made on GitHub.
 - macOS: never run. It compiled before the settings window and the new folder name were added, and
   hasn't been compiled since. Start with `mac_check`: see DECISIONS.md. States without a counterpart there are skipped, and
   the app doesn't say so in the interface yet.

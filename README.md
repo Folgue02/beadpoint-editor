@@ -32,7 +32,23 @@ macOS forgets the cursors at logout. Applying adds a login helper, the app itsel
 `--keep-cursors`, as `~/Library/LaunchAgents/beadpoint.keep-cursors.plist`. Restoring
 removes it. Handwriting, Alternate, Location and Person have no counterpart on macOS.
 
-## Installer
+## Linux packages
+
+GitHub builds them after a change to `installer/linux`, `Cargo.toml` or `Cargo.lock`, or when asked to on
+the Actions page. The run's page then has a `.tar.gz` and packages for Arch, Debian and Fedora. To release a version, raise
+`version` in `Cargo.toml` and push a tag such as `v0.9.0`: that makes a draft on the Releases page to publish.
+
+```
+sudo pacman -U beadpoint-*.pkg.tar.zst    # Arch
+sudo apt install ./beadpoint_*.deb        # Debian, Ubuntu
+sudo dnf install ./beadpoint-*.rpm        # Fedora
+./install.sh                              # from the unpacked .tar.gz, for you alone
+```
+
+`installer/linux/build.sh` makes the same here, but what it builds only runs on systems as new as yours.
+Before uninstalling, turn off **Keep my cursors after login**, as packages can't remove files from your home folder.
+
+## Windows installer
 
 1. Raise `version` in `Cargo.toml`.
 2. Run `powershell -ExecutionPolicy Bypass -File installer/build.ps1`. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).

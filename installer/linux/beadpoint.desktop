@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Beadpoint
+GenericName=Mouse cursor editor
+Comment=Draw, preview and apply mouse cursors
+Exec=beadpoint
+Icon=beadpoint
+Terminal=false
+Categories=Graphics;2DGraphics;RasterGraphics;
+Keywords=cursor;pointer;mouse;theme;pixel;
+StartupWMClass=beadpoint
