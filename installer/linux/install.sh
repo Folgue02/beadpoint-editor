@@ -22,6 +22,15 @@ case ${1:-} in
         rm -f "${prefix:?}/${file:?}"
     done
     rmdir "${prefix:?}/share/doc/beadpoint" 2>/dev/null || true
+    # What "Keep my cursors after login" made, unless it starts another copy of the app.
+    config=${XDG_CONFIG_HOME:-${HOME:?}/.config}
+    if grep -qsF "\"$prefix/bin/beadpoint\"" "$config/systemd/user/beadpoint-cursors.service"; then
+        rm -f "${config:?}/systemd/user/beadpoint-cursors.service" \
+            "${config:?}/systemd/user/graphical-session.target.wants/beadpoint-cursors.service"
+    fi
+    if grep -qsF "\"$prefix/bin/beadpoint\"" "$config/autostart/beadpoint-cursors.desktop"; then
+        rm -f "${config:?}/autostart/beadpoint-cursors.desktop"
+    fi
     echo "Beadpoint is removed. Your packages are still in ~/.local/share/Beadpoint."
     ;;
 "")

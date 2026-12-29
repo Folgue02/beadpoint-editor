@@ -299,12 +299,16 @@ fn program() -> Result<PathBuf> {
         .map_or(program.clone(), PathBuf::from))
 }
 
-/// The program's path in quotes, with a backslash before each of `special`.
-fn quoted(program: &Path, special: &[char]) -> Result<String> {
-    let path = program
+fn path_text(program: &Path) -> Result<&str> {
+    program
         .to_str()
         .filter(|p| !p.contains(char::is_control))
-        .ok_or_else(|| Error::Other("Beadpoint is in a folder with an unusual name".into()))?;
+        .ok_or_else(|| Error::Other("Beadpoint is in a folder with an unusual name".into()))
+}
+
+/// The program's path in quotes, with a backslash before each of `special`.
+fn quoted(program: &Path, special: &[char]) -> Result<String> {
+    let path = path_text(program)?;
     let mut out = String::from("\"");
     for c in path.chars() {
         if special.contains(&c) {
@@ -319,14 +323,19 @@ fn quoted(program: &Path, special: &[char]) -> Result<String> {
     Ok(out + "\"")
 }
 
+// Uninstalling the app can't remove these files, as they are in the user's own folder. So
+// both name the program as something that has to be there, and do nothing without it.
+
 fn service(program: &Path) -> Result<String> {
+    let there = path_text(program)?.replace('%', "%%");
     let program = quoted(program, &['"', '\\'])?.replace('$', "$$");
     Ok(format!(
         "# Written by Beadpoint. Turn it off in its settings.\n\
          [Unit]\n\
          Description=Set the cursors chosen in Beadpoint\n\
          After={READY}\n\
-         PartOf={READY}\n\n\
+         PartOf={READY}\n\
+         ConditionPathExists={there}\n\n\
          [Service]\n\
          ExecStart={program} {KEEP}\n\n\
          [Install]\n\
@@ -335,6 +344,7 @@ fn service(program: &Path) -> Result<String> {
 }
 
 fn autostart(program: &Path) -> Result<String> {
+    let there = path_text(program)?.replace('\\', "\\\\");
     // Values in these files have a backslash before every backslash as well.
     let program = quoted(program, &['"', '\\', '$', '`'])?.replace('\\', "\\\\");
     Ok(format!(
@@ -342,6 +352,7 @@ fn autostart(program: &Path) -> Result<String> {
          Type=Application\n\
          Name=Beadpoint cursors\n\
          Comment=Set the cursors chosen in Beadpoint\n\
+         TryExec={there}\n\
          Exec={program} {KEEP}\n\
          NoDisplay=true\n"
     ))
@@ -412,5 +423,16 @@ mod tests {
                 .contains(r#"Exec="/a b/50%%/\\$x\\"\\\\y" --keep"#)
         );
         assert!(service(Path::new("/a\nb")).is_err());
+        // Without the program, neither runs.
+        assert!(
+            service(odd)
+                .unwrap()
+                .contains("\nConditionPathExists=/a b/50%%/$x\"\\y\n")
+        );
+        assert!(
+            autostart(odd)
+                .unwrap()
+                .contains("\nTryExec=/a b/50%/$x\"\\\\y\n")
+        );
     }
 }
