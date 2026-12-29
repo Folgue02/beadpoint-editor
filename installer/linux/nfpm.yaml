@@ -32,6 +32,7 @@ contents:
 overrides:
   archlinux:
     depends:
+      - curl
       - glibc
       - gcc-libs
       - glib2
@@ -59,6 +60,7 @@ overrides:
       - libxkbcommon-x11-0
       - libxrender1
     recommends:
+      - curl
       - libglib2.0-bin
       - x11-xserver-utils
       - xdg-desktop-portal
@@ -79,4 +81,5 @@ overrides:
       - libxkbcommon-x11.so.0()(64bit)
       - libXrender.so.1()(64bit)
     recommends:
+      - curl
       - xdg-desktop-portal

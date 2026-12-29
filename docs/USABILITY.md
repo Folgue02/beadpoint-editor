@@ -85,3 +85,10 @@ A cursor holds a separate drawing for each size.
 Bundled packages have a consistent look across all states. Two wishes of the owner to keep: the
 Orchard hand has **no shadow**, and a cross pointer has **no dot in its centre**. What makes a good
 cursor in general is in `crates/cursor-mcp/src/guide.md`, which is also what Claude reads.
+
+## New versions and old helpers
+
+- News appears as a line above the packages, with a button to act on it and one to put it aside. It never opens a
+  dialog or interrupts drawing.
+- What was put aside stays away until there is something newer.
+- Say what the user has to do, such as restarting Claude. Version numbers alone don't help.

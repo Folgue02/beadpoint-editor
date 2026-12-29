@@ -1,14 +1,14 @@
-# Builds the Linux packages, so that nobody's own computer has to. They can be downloaded
+# Builds the Linux packages and the Windows installer, so that nobody's own computer has to. They can be downloaded
 # from the run's page. A tag such as v0.9.0 also puts them in a draft release, which is
 # only public once somebody publishes it.
-name: Linux packages
+name: Packages
 
 on:
   push:
     branches: [master]
     paths:
-      - .github/workflows/linux.yml
-      - installer/linux/**
+      - .github/workflows/packages.yml
+      - installer/**
       - crates/**
       - assets/**
       - Cargo.toml
@@ -76,17 +76,71 @@ jobs:
           path: dist/linux/*
           if-no-files-found: error
 
+  windows-test:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get Rust
+        run: rustup toolchain install stable --profile minimal; rustup default stable
+      # Without the tests that drive the interface, which ran on Linux.
+      - name: Test
+        run: cargo test --locked --no-fail-fast -p cursor-core -p cursor-platform -p cursor-mcp -p cursor-app --lib --bins --test server
+
+  windows-build:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get Rust
+        run: rustup toolchain install stable --profile minimal; rustup default stable
+      - name: Get Inno Setup
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup --yes --no-progress
+          }
+      # The script works without the network, so that it changes no library's version.
+      - name: Get the libraries
+        run: cargo fetch --locked
+      - name: Build
+        run: installer/build.ps1
+      # Twice: new, and over a version with the helper's old name, which has to keep working.
+      - name: Try the installer
+        run: |
+          $setup = (Get-Item dist/*-setup.exe).FullName
+          $app = "$env:LOCALAPPDATA\Programs\Beadpoint"
+          $wanted = (Select-String Cargo.toml -Pattern '^version = "(.+)"').Matches[0].Groups[1].Value
+          foreach ($old in $false, $true) {
+            if ($old) { Set-Content "$app\cursor-editor-mcp.exe" 'old' }
+            $run = Start-Process $setup '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART' -Wait -PassThru
+            if ($run.ExitCode -ne 0) { throw "The installer ended with $($run.ExitCode)" }
+            if (-not (Test-Path "$app\beadpoint.exe")) { throw 'The app is missing' }
+            $names = @('beadpoint-mcp')
+            if ($old) { $names += 'cursor-editor-mcp' }
+            elseif (Test-Path "$app\cursor-editor-mcp.exe") { throw 'The old name is there for no reason' }
+            foreach ($name in $names) {
+              $about = & "$app\$name.exe" --about
+              if ($about[0] -ne $wanted) { throw "$name says $about" }
+            }
+          }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: beadpoint-windows
+          path: dist/*-setup.exe
+          if-no-files-found: error
+
   release:
     if: github.ref_type == 'tag'
-    needs: [test, build]
+    needs: [test, build, windows-test, windows-build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
     steps:
       - uses: actions/download-artifact@v8
         with:
-          name: beadpoint-linux
+          pattern: beadpoint-*
           path: files
+          merge-multiple: true
       - name: Make a draft release
         env:
           GH_TOKEN: ${{ github.token }}

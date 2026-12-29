@@ -36,6 +36,8 @@ Name: desktopicon; Description: "{cm:CreateDesktopIcon}"; Flags: unchecked
 Source: "{#SourceExe}"; DestDir: "{app}"; DestName: "beadpoint.exe"; Flags: ignoreversion
 ; What Claude talks to. The app looks for it beside itself.
 Source: "{#HelperExe}"; DestDir: "{app}"; DestName: "beadpoint-mcp.exe"; Flags: ignoreversion
+; Under its old name too for those who had it, as Claude Code may have been told to start that.
+Source: "{#HelperExe}"; DestDir: "{app}"; DestName: "cursor-editor-mcp.exe"; Flags: ignoreversion; Check: HadOldHelper
 Source: "..\LICENSE"; DestDir: "{app}"; DestName: "LICENSE.txt"; Flags: ignoreversion
 Source: "..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion
 
@@ -63,6 +65,14 @@ Filename: "{app}\beadpoint.exe"; Description: "{cm:LaunchProgram,{#AppName}}"; F
 ; them alone, because Windows may still be using the applied cursors.
 
 [Code]
+var
+  OldHelper: Boolean;
+
+function HadOldHelper: Boolean;
+begin
+  Result := OldHelper;
+end;
+
 { A running program can't be replaced, but it can be renamed. Claude goes on with the old
   helper until it is restarted, and the next update deletes it. }
 procedure MoveHelperAside(Name: String);
@@ -88,6 +98,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 begin
   if CurStep = ssInstall then
   begin
+    OldHelper := FileExists(ExpandConstant('{app}\cursor-editor-mcp.exe'));
     MoveHelperAside('beadpoint-mcp');
     MoveHelperAside('cursor-editor-mcp');
   end;

@@ -27,6 +27,9 @@ pub struct Step {
     /// The package's file name without extension. Empty if it is about none.
     pub package: String,
     pub text: String,
+    /// Of the helper that wrote it. Empty if that was before 0.9.0.
+    #[serde(default)]
+    pub version: String,
 }
 
 pub fn now() -> u64 {
@@ -61,6 +64,7 @@ pub fn add(data_dir: &Path, kind: Kind, package: &str, text: &str) -> Result<()>
         kind,
         package: package.into(),
         text: text.into(),
+        version: env!("CARGO_PKG_VERSION").into(),
     });
     let extra = steps.len().saturating_sub(MAX_STEPS);
     steps.drain(..extra);

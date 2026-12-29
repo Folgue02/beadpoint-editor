@@ -6,15 +6,17 @@ use crate::editor::Editor;
 use crate::packages::{self, Backdrop, Chosen, Selected, Shown};
 use crate::recolor::{Outcome, Recoloring};
 use crate::settings;
+use crate::strays::Strays;
 use crate::studio::{Studio, View};
 use crate::style::colors;
 use crate::swatches::Swatches;
+use crate::updates::{self, Updates};
 use crate::widgets::{self, icon};
 use cursor_core::{
     Bitmap, Library, LibraryEntry, MAX_STYLES, Package, activity, import, library, package,
     windows_pack, xcursor,
 };
-use cursor_platform::Desktop;
+use cursor_platform::{Desktop, VERSION};
 use eframe::egui::*;
 use rfd::FileDialog;
 use std::path::{Path, PathBuf};
@@ -155,6 +157,8 @@ pub struct App {
     pub link: claude::Link,
     /// Whether Claude's helper matches, once it has answered.
     helper_check: Option<Receiver<bool>>,
+    pub strays: Strays,
+    pub updates: Updates,
     /// The library's files as they were last read, and when they were last checked.
     seen: Vec<(PathBuf, Option<SystemTime>, u64)>,
     checked: Instant,
@@ -227,6 +231,8 @@ impl App {
             claude: None,
             link: claude::Link::new(data_dir.clone()),
             helper_check: None,
+            strays: Strays::new(data_dir.clone()),
+            updates: Updates::new(data_dir.join("updates.json")),
             seen: Vec::new(),
             checked: Instant::now(),
             doc: Document::blank(),
@@ -328,6 +334,7 @@ impl App {
             return;
         };
         let text = format!("Claude: {}", last.text);
+        let other = last.version != VERSION;
         let before = known.checked_sub(1).map_or(0, |i| steps[i].when);
         if first.when.saturating_sub(before) > NEW_VISIT {
             self.left_claude = false;
@@ -338,6 +345,13 @@ impl App {
             self.open_studio(View::Latest);
         } else if self.screen != Screen::Claude {
             self.status = Some((text, false));
+        }
+        let was = std::mem::replace(&mut self.link.saw_other, other);
+        if other
+            && !was
+            && let Some(warning) = self.link.warning()
+        {
+            self.status = Some((warning.into(), true));
         }
     }
 
@@ -407,6 +421,8 @@ impl App {
     pub fn check_library(&mut self) {
         self.checked = Instant::now();
         self.follow_claude();
+        self.strays.look(&self.library);
+        self.updates.tick();
         let now = self.library.stamps();
         if now == self.seen {
             return;
@@ -908,6 +924,9 @@ impl App {
             self.status = Some((e, true));
         }
         self.app_bar(ctx, &mut actions);
+        if self.screen == Screen::Packages {
+            self.show_news(ctx);
+        }
         match self.screen {
             Screen::Editor => self.editor_screen(ctx, &mut actions),
             Screen::Claude => {
@@ -1177,6 +1196,56 @@ impl App {
         }
     }
 
+    /// Lines above the packages, for what the user can do now or later.
+    fn show_news(&mut self, ctx: &Context) {
+        let strays = self.strays.names().join(", ");
+        if !strays.is_empty() {
+            let text = format!(
+                "Claude saved packages in this app's old folder, as its helper is from an older \
+                 version: {strays}. Restart Claude, then bring them over."
+            );
+            let (yes, no) = ("Bring them over", "Leave them");
+            match news(ctx, "strays", &text, (icon::DOWNLOAD_SIMPLE, yes), no) {
+                Some(true) => self.bring_strays(),
+                Some(false) => self.tell(|app| app.strays.leave()),
+                None => {}
+            }
+        }
+        if let Some(version) = self.updates.available() {
+            let text = format!("Beadpoint {version} is available. You have {VERSION}.");
+            let page = updates::page(version);
+            let yes = (icon::ARROW_SQUARE_OUT, "Get it");
+            match news(ctx, "update", &text, yes, "Skip this version") {
+                Some(true) => ctx.open_url(OpenUrl::new_tab(page)),
+                Some(false) => self.tell(|app| app.updates.hide()),
+                None => {}
+            }
+        }
+    }
+
+    /// Do something that only matters to the user if it fails.
+    fn tell(&mut self, run: impl FnOnce(&mut Self) -> cursor_core::Result<()>) {
+        if let Err(e) = run(self) {
+            self.status = Some((e.to_string(), true));
+        }
+    }
+
+    fn bring_strays(&mut self) {
+        let brought = self.strays.bring(&self.library);
+        // Some may have come over before one failed.
+        let result = self.reload().and_then(|()| Ok(brought?));
+        self.status = Some(match result {
+            Ok(all) => {
+                if let Some((_, path)) = all.first() {
+                    self.selected = Some(Selected::Entry(path.clone()));
+                }
+                let names: Vec<_> = all.into_iter().map(|(name, _)| name).collect();
+                (format!("Brought over {}", names.join(", ")), false)
+            }
+            Err(e) => (format!("Couldn't bring them over: {e}"), true),
+        });
+    }
+
     fn show_claude(&mut self, ctx: &Context, actions: &mut Vec<Action>) {
         let Some(open) = &mut self.claude else {
             return;
@@ -1192,7 +1261,7 @@ impl App {
         let Some(open) = &mut self.settings else {
             return;
         };
-        match open.ui(ctx, &self.desktop) {
+        match open.ui(ctx, &self.desktop, &mut self.updates) {
             Some(settings::Outcome::Theme(theme)) => self.choose_theme(theme),
             Some(settings::Outcome::Close) => self.settings = None,
             None => {}
@@ -1533,6 +1602,23 @@ impl App {
             None => {}
         }
     }
+}
+
+/// A line with something to do about it. True if the user wants to, false if not.
+fn news(ctx: &Context, id: &str, text: &str, yes: (&str, &str), no: &str) -> Option<bool> {
+    let line = TopBottomPanel::top(Id::new(("news", id)));
+    let shown = line.show(ctx, |ui| {
+        ui.add_space(3.0);
+        let clicked = ui.horizontal_wrapped(|ui| {
+            ui.label(text);
+            let yes = widgets::button(ui, yes.0, yes.1).clicked();
+            let no = widgets::button(ui, icon::X, no).clicked();
+            (yes || no).then_some(yes)
+        });
+        ui.add_space(3.0);
+        clicked.inner
+    });
+    shown.inner
 }
 
 impl eframe::App for App {

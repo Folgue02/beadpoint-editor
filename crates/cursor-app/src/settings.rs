@@ -1,6 +1,7 @@
 //! The settings window.
 
 use crate::style::colors;
+use crate::updates::Updates;
 use crate::widgets::{self, Choice, icon};
 use cursor_platform::{AtLogin, Desktop};
 use eframe::egui::*;
@@ -27,7 +28,12 @@ impl Window {
         }
     }
 
-    pub fn ui(&mut self, ctx: &Context, desktop: &Desktop) -> Option<Outcome> {
+    pub fn ui(
+        &mut self,
+        ctx: &Context,
+        desktop: &Desktop,
+        updates: &mut Updates,
+    ) -> Option<Outcome> {
         if self.checked.elapsed() >= Duration::from_secs(1) {
             self.at_login = desktop.at_login();
             self.checked = Instant::now();
@@ -48,6 +54,8 @@ impl Window {
                 self.login(ui, desktop);
             }
             ui.add_space(12.0);
+            self.new_versions(ui, updates);
+            ui.add_space(12.0);
             let close = widgets::button(ui, icon::X, "Close").clicked();
             if close {
                 Some(Outcome::Close)
@@ -59,6 +67,21 @@ impl Window {
             return Some(Outcome::Close);
         }
         modal.inner
+    }
+
+    fn new_versions(&mut self, ui: &mut Ui, updates: &mut Updates) {
+        ui.strong("New versions");
+        let about = "Asks GitHub once a day, and tells you if there is one. It installs nothing.";
+        let muted = colors(ui.ctx()).muted;
+        ui.add(Label::new(RichText::new(about).color(muted)).wrap());
+        ui.add_space(4.0);
+        let mut on = updates.is_on();
+        let symbol = if on { icon::CHECK_SQUARE } else { icon::SQUARE };
+        if widgets::text_toggle(ui, &mut on, symbol, "Look for new versions").clicked()
+            && let Err(e) = updates.set_on(on)
+        {
+            self.said = Some((e.to_string(), true));
+        }
     }
 
     fn login(&mut self, ui: &mut Ui, desktop: &Desktop) {

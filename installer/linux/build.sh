@@ -6,7 +6,7 @@
 #   installer/linux/build.sh <folder>   packs the programs in that folder as they are
 #
 # Programs only run on systems as new as the one they were built on, so what is released
-# comes from GitHub, which uses an old Ubuntu: see .github/workflows/linux.yml.
+# comes from GitHub, which uses an old Ubuntu: see .github/workflows/packages.yml.
 set -euo pipefail
 cd "$(dirname "$0")/../.."
 

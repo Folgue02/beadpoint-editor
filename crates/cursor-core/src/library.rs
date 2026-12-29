@@ -92,20 +92,39 @@ impl Library {
 
     /// Add as a new package. Never replaces an existing one.
     pub fn add(&self, package: &Package) -> Result<PathBuf> {
-        let slug = slug(&package.name);
-        let path = (1..)
+        let path = self.free(&slug(&package.name));
+        export(package, &path)?;
+        Ok(path)
+    }
+
+    /// A path for a new package, by this name if it can be.
+    fn free(&self, slug: &str) -> PathBuf {
+        (1..)
             .map(|i| {
                 if i == 1 {
-                    slug.clone()
+                    slug.to_owned()
                 } else {
                     format!("{slug}-{i}")
                 }
             })
             .map(|s| self.dir.join(format!("{s}.{}", package::EXTENSION)))
             .find(|p| !p.exists() && !self.history_of(p).exists())
-            .expect("some name is free");
-        export(package, &path)?;
-        Ok(path)
+            .expect("some name is free")
+    }
+
+    /// Copy a package from another library, with its iterations. Never replaces one.
+    pub fn bring(&self, from: &Library, path: &Path) -> Result<PathBuf> {
+        let bytes = std::fs::read(path)?;
+        let to = self.free(&path.file_stem().unwrap_or_default().to_string_lossy());
+        if let Ok(items) = std::fs::read_dir(from.history_of(path)) {
+            std::fs::create_dir_all(self.history_of(&to))?;
+            for item in items {
+                let item = item?;
+                std::fs::copy(item.path(), self.history_of(&to).join(item.file_name()))?;
+            }
+        }
+        write_whole(&to, &bytes)?;
+        Ok(to)
     }
 
     /// Where a package file of this name would be.

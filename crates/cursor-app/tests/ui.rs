@@ -1601,3 +1601,64 @@ fn the_claude_window_explains_itself_and_packs_the_helper() {
     assert_eq!(zip.by_name(entry).unwrap().size(), 7);
     zip.by_name("icon.png").unwrap();
 }
+
+#[test]
+fn what_is_new_can_be_taken_or_put_aside() {
+    let mut ui = start_rendered(|_| {});
+    ui.h.set_size(vec2(980.0, 600.0));
+    let old = tempfile::tempdir().unwrap();
+    let there = Library::open(old.path().join("library")).unwrap();
+    let named = |name: &str| Package {
+        name: name.into(),
+        ..Default::default()
+    };
+    there.add(&named("Glass Classic")).unwrap();
+    there.add(&named("Teal Gloss")).unwrap();
+    let app = ui.h.state_mut();
+    app.strays.old_dir = Some(old.path().into());
+    app.updates.heard("v99.0.0");
+    app.check_library();
+    ui.h.run_steps(3);
+    ui.h.get_by_label_contains("Beadpoint 99.0.0 is available");
+    ui.shot("news");
+    ui.click("Bring them over");
+    assert_eq!(
+        ui.h.state().status(),
+        Some("Brought over Glass Classic, Teal Gloss")
+    );
+    assert_eq!(ui.h.state().entries.len(), 2);
+    assert!(ui.h.query_by_label("Bring them over").is_none());
+
+    // The switch hides it too.
+    for shown in [false, true] {
+        ui.click("Settings");
+        ui.click("Look for new versions");
+        ui.click("Close");
+        assert_eq!(ui.h.query_by_label("Get it").is_some(), shown);
+    }
+    ui.click("Skip this version");
+    assert!(ui.h.query_by_label("Get it").is_none());
+}
+
+#[test]
+fn a_step_by_an_older_helper_is_noticed() {
+    let mut ui = start(|_| {});
+    let write = |version: &str, when: u64| {
+        let step = activity::Step {
+            when,
+            kind: Kind::Changed,
+            package: String::new(),
+            text: "Drew".into(),
+            version: version.into(),
+        };
+        let bytes = serde_json::to_vec(&[step]).unwrap();
+        std::fs::write(activity::file(ui.tmp.path()), bytes).unwrap();
+    };
+    write("", 1);
+    ui.h.state_mut().check_library();
+    assert!(ui.h.state().link.saw_other);
+    assert!(ui.h.state().status().unwrap().contains("another version"));
+    write(cursor_platform::VERSION, 2000);
+    ui.h.state_mut().check_library();
+    assert!(!ui.h.state().link.saw_other);
+}

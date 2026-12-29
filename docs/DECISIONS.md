@@ -27,10 +27,27 @@ installer removes the old program and shortcuts. On Windows an existing data fol
 because the registry points at the applied cursors in it. "Cursor" alone is avoided as a name because of
 the code editor called that.
 
-**The app checks Claude's helper when it starts**, with `beadpoint-mcp --about`. They are two programs, and one
-that was left behind once saved packages to a folder that the app no longer read. Their version and
-data folder have to match. The helper also writes its version to `claude-seen` when Claude starts it, which
-shows when Claude still runs one from before an update. Two builds of the same version look alike.
+**The app and Claude's helper tell each other their versions.** They are two programs, and Claude may go on
+with a helper from before an update. One that was left behind once saved packages to a folder that the app no
+longer read.
+- The app runs `beadpoint-mcp --about` when it starts. The version and data folder have to match.
+- The app writes its version to `app-version`. The helper compares it on every call, and asks Claude to tell
+  the user once per update. This reaches people who connected without the app's button.
+- The helper writes its version when Claude starts it: `claude-seen` for the button, `claude-seen-extension`,
+  `-code` and `-other` for the rest. Each needs different steps, which `Via::fix` has for both programs.
+- Every step in `claude-activity.json` has the helper's version, so one that writes none of the above, from
+  0.8.2 or before, is noticed when it does something.
+
+Two builds of the same version look alike. Helpers from before 0.9.0 can't tell Claude anything.
+
+**Packages in the old folder are offered, not moved.** They are copied beside the user's own and never replace
+one. What was brought or left is remembered by fingerprint.
+
+**The Windows installer keeps the helper's old name for those who had it**, as a command given to Claude Code
+starts it by path.
+
+**The app looks for new versions but installs none.** It asks GitHub for the newest published release once a
+day, with the system's `curl`, which saves a network library and its certificates. It can be turned off.
 
 **Names in code**: *role* is a cursor state, and *style* is a variant of a package.
 

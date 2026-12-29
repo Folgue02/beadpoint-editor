@@ -48,7 +48,12 @@ fn main() -> eframe::Result {
             if let Err(e) = app.link.carry_over() {
                 eprintln!("Couldn't update the connection to Claude: {e}");
             }
+            if let Err(e) = cursor_platform::versions::note_app(&cursor_platform::data_dir()) {
+                eprintln!("Couldn't note the version for Claude: {e}");
+            }
             app.check_helper();
+            app.strays.old_dir = cursor_platform::old_data_dir();
+            app.updates.live = true;
             app.editor.clipboard = Some(clipboard::image);
             app.add_bundled();
             Ok(Box::new(app))

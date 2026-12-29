@@ -83,6 +83,15 @@ pub fn update(library: &Library, given_file: &Path) -> Result<()> {
     Ok(())
 }
 
+/// Fingerprints of the packages that came with the app, now and as `given_file` lists them.
+pub fn given(given_file: &Path) -> Vec<u64> {
+    let text = std::fs::read_to_string(given_file).unwrap_or_default();
+    let listed = text.lines().filter_map(|l| parse(l).1);
+    let first = FIRST_EDITION.iter().map(|p| p.1);
+    let now = PACKAGES.iter().map(|p| fingerprint(p.1));
+    listed.chain(first).chain(now).collect()
+}
+
 fn parse(line: &str) -> (String, Option<u64>) {
     match line.split_once(' ') {
         Some((name, print)) => (name.into(), u64::from_str_radix(print, 16).ok()),

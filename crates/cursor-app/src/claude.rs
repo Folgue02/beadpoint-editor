@@ -3,6 +3,7 @@
 use crate::style::colors;
 use crate::widgets::{self, icon};
 use cursor_core::library;
+use cursor_platform::versions::{self, Via};
 use cursor_platform::{ABOUT, DESKTOP_SEEN, FOR_DESKTOP, VERSION};
 use eframe::egui::*;
 use serde_json::{Value, json};
@@ -23,19 +24,26 @@ pub fn helper() -> Option<PathBuf> {
     path.exists().then_some(path)
 }
 
-/// Whether a helper is of this version, and works on the same packages. An older one may do
-/// neither, for example when only the app was built again.
-pub fn is_current(helper: &Path) -> bool {
-    let mut ask = std::process::Command::new(helper);
-    ask.arg(ABOUT).stdin(std::process::Stdio::null());
+/// A program to run without a window of its own.
+pub(crate) fn quiet(program: &Path) -> std::process::Command {
+    let mut run = std::process::Command::new(program);
+    run.stdin(std::process::Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        ask.creation_flags(CREATE_NO_WINDOW);
+        run.creation_flags(CREATE_NO_WINDOW);
     }
+    run
+}
+
+/// Whether a helper is of this version, and works on the same packages. An older one may do
+/// neither, for example when only the app was built again.
+pub fn is_current(helper: &Path) -> bool {
     // One that doesn't know the option says so, and prints nothing here.
-    ask.output()
+    quiet(helper)
+        .arg(ABOUT)
+        .output()
         .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim_end() == cursor_platform::about())
 }
 
@@ -91,8 +99,14 @@ pub struct Link {
     pub helper: Option<PathBuf>,
     /// The helper isn't [current](is_current).
     pub outdated: bool,
+    /// Claude's latest step was made by a helper of another version.
+    pub saw_other: bool,
     data_dir: PathBuf,
 }
+
+/// How long a connection that is behind is worth a warning. One that wasn't used for this long
+/// may be gone, which nothing tells us.
+const RECENT: Duration = Duration::from_secs(7 * 24 * 60 * 60);
 
 impl Link {
     /// Not looking for Claude yet, so that tests never find the real one.
@@ -101,6 +115,7 @@ impl Link {
             settings: None,
             helper: None,
             outdated: false,
+            saw_other: false,
             data_dir,
         }
     }
@@ -148,9 +163,28 @@ impl Link {
         std::fs::read_to_string(self.seen_file()).ok()
     }
 
+    /// The connections made without the button that still start an older helper, as seen since
+    /// this version of the app was first opened.
+    pub fn behind(&self) -> Vec<Via> {
+        let time = |file: &Path| file.metadata().and_then(|m| m.modified()).ok();
+        let Some(updated) = time(&versions::app_file(&self.data_dir)) else {
+            return Vec::new();
+        };
+        let is_behind = |via: &Via| {
+            let file = via.seen_file(&self.data_dir);
+            let version = std::fs::read_to_string(&file).unwrap_or_default();
+            let used = time(&file).filter(|t| *t >= updated);
+            // One from the future was used just now, by a clock that has changed since.
+            let recent = used.is_some_and(|t| t.elapsed().is_ok_and(|e| e < RECENT));
+            recent && versions::is_newer(VERSION, &version)
+        };
+        let others = Via::ALL.into_iter().filter(|v| *v != Via::Desktop);
+        others.filter(is_behind).collect()
+    }
+
     /// What the user should know without asking: that Claude's changes may not show up here.
     pub fn warning(&self) -> Option<&'static str> {
-        match self.status() {
+        let known = match self.status() {
             Status::Elsewhere => Some(
                 "Claude is connected to another copy of Beadpoint. Choose Make with Claude to \
                  connect it to this one",
@@ -160,10 +194,15 @@ impl Link {
                  show up here. Choose Make with Claude to see what to do",
             ),
             Status::NeedsRestart if self.seen_version().is_some() => {
-                Some("Restart Claude, as it still uses the helper of another version of Beadpoint")
+                Some("Beadpoint was updated. Restart Claude if it is open, so that it is too")
             }
             _ => None,
-        }
+        };
+        let others = self.saw_other || !self.behind().is_empty();
+        known.or(others.then_some(
+            "Claude uses a helper from another version of Beadpoint. Choose Make with Claude to \
+             see what to do",
+        ))
     }
 
     pub fn connect(&self) -> Result<(), AnyError> {
@@ -203,11 +242,8 @@ impl Link {
         servers.shift_remove(OLD_NAME);
         servers.entry(NAME).or_insert(entry);
         self.write(settings, &all)?;
-        // Claude has to start the new helper first.
-        match std::fs::remove_file(self.seen_file()) {
-            Err(e) if e.kind() != ErrorKind::NotFound => Err(e.into()),
-            _ => Ok(()),
-        }
+        // Claude has to start the new helper first. An empty note says that it had an old one.
+        Ok(std::fs::write(self.seen_file(), "")?)
     }
 
     pub fn disconnect(&self) -> Result<(), AnyError> {
@@ -340,6 +376,7 @@ impl Window {
         let mut out = None;
         if let Some(helper) = &link.helper {
             self.connection(ui, link);
+            behind(ui, link, self.status);
             ui.add_space(10.0);
             ui.strong("Then ask for something like");
             examples(ui);
@@ -462,10 +499,43 @@ impl Window {
     }
 }
 
+/// How to bring the other connections up to date.
+fn behind(ui: &mut Ui, link: &Link, status: Status) {
+    let mut all = link.behind();
+    let explained = matches!(
+        status,
+        Status::Elsewhere | Status::Outdated | Status::NeedsRestart
+    );
+    if all.is_empty() && link.saw_other && !explained {
+        all.push(Via::Other);
+    }
+    let c = colors(ui.ctx());
+    for via in all {
+        let what = match via {
+            Via::Extension => "The extension in Claude is from an older version",
+            Via::Code => "Claude Code uses a helper from an older version",
+            Via::Desktop | Via::Other => "Claude uses a helper from another version",
+        };
+        ui.add_space(8.0);
+        ui.add(Label::new(RichText::new(what).color(c.danger)).wrap());
+        ui.add(Label::new(RichText::new(via.fix()).color(c.muted)).wrap());
+    }
+}
+
 fn command(helper: &Path) -> String {
     let path = helper.display();
-    format!("claude mcp add --scope user beadpoint -- \"{path}\"")
+    let option = Via::Code.option().expect("it has one");
+    format!("claude mcp add --scope user beadpoint -- \"{path}\" {option}")
 }
+
+/// This system, as an extension file names it.
+const SYSTEM: &str = if cfg!(windows) {
+    "win32"
+} else if cfg!(target_os = "macos") {
+    "darwin"
+} else {
+    "linux"
+};
 
 /// Everything Claude for desktop needs, in one file it can install.
 pub fn extension(helper: &Path) -> Result<Vec<u8>, AnyError> {
@@ -475,16 +545,16 @@ pub fn extension(helper: &Path) -> Result<Vec<u8>, AnyError> {
         "name": "beadpoint",
         "display_name": "Beadpoint",
         "version": env!("CARGO_PKG_VERSION"),
-        "description": "Make and edit Windows cursor packages in Beadpoint",
+        "description": "Make and edit cursor packages in Beadpoint",
         "author": { "name": "Beadpoint" },
         "icon": "icon.png",
         "server": {
             "type": "binary",
             "entry_point": inside,
-            "mcp_config": { "command": format!("${{__dirname}}/{inside}"), "args": [] },
+            "mcp_config": { "command": format!("${{__dirname}}/{inside}"), "args": [Via::Extension.option()] },
         },
         "tools_generated": true,
-        "compatibility": { "platforms": ["win32"] },
+        "compatibility": { "platforms": [SYSTEM] },
     });
     let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
     let options = SimpleFileOptions::default();
@@ -596,6 +666,31 @@ mod tests {
             (Status::NeedsRestart, None)
         );
         assert!(!is_current(&tmp.path().join("missing")));
+    }
+
+    #[test]
+    fn knows_which_other_connections_are_behind() {
+        let (tmp, mut link) = link(None);
+        let seen = |via: Via, version: &str| {
+            std::fs::write(via.seen_file(tmp.path()), version).unwrap();
+        };
+        seen(Via::Code, "0.0.1");
+        assert!(link.behind().is_empty(), "no update is known of");
+        versions::note_app(tmp.path()).unwrap();
+        seen(Via::Extension, "0.0.1");
+        seen(Via::Code, VERSION);
+        seen(Via::Other, "99.0.0");
+        assert_eq!(link.behind(), [Via::Extension]);
+        assert!(link.warning().is_some());
+        // Used last before the update, so it may be right by now.
+        let file = std::fs::File::options()
+            .write(true)
+            .open(Via::Extension.seen_file(tmp.path()))
+            .unwrap();
+        file.set_modified(std::time::UNIX_EPOCH).unwrap();
+        assert_eq!((link.behind(), link.warning()), (vec![], None));
+        link.saw_other = true;
+        assert!(link.warning().is_some());
     }
 
     #[test]

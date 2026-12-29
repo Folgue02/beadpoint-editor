@@ -316,6 +316,42 @@ fn mistakes_change_nothing() {
     assert!(arrow.frame(32, 0).unwrap().data().iter().all(|b| *b == 0));
 }
 
+#[test]
+fn claude_hears_of_an_update_once() {
+    let chat = chat();
+    let answer = || chat.call("list_packages", json!({})).1;
+    let start = || {
+        let r = chat.ask("initialize", json!({}));
+        r["result"]["instructions"].as_str().unwrap().to_owned()
+    };
+    assert_eq!(answer().len(), 1);
+    let note = |version: &str| {
+        std::fs::write(
+            cursor_platform::versions::app_file(chat.tmp.path()),
+            version,
+        )
+        .unwrap();
+    };
+    note(cursor_platform::VERSION);
+    assert_eq!(answer().len(), 1);
+    assert!(!start().contains("don't match"));
+
+    note("99.0.0");
+    let told = answer();
+    assert!(
+        told[1]["text"]
+            .as_str()
+            .unwrap()
+            .contains("updated to version 99.0.0")
+    );
+    assert_eq!(answer().len(), 1);
+    assert!(start().contains("99.0.0"));
+    // The app is the one left behind.
+    note("0.0.1");
+    let told = answer();
+    assert!(told[1]["text"].as_str().unwrap().contains("open it again"));
+}
+
 /// The app asks this to notice a helper that doesn't belong with it.
 #[cfg(target_os = "linux")]
 #[test]
@@ -329,4 +365,31 @@ fn the_program_says_its_version_and_folder() {
     let folder = tmp.path().join("Beadpoint");
     let wanted = format!("{}\n{}\n", cursor_platform::VERSION, folder.display());
     assert_eq!(String::from_utf8(out.stdout).unwrap(), wanted);
+}
+
+/// Each way to connect leaves its own note, so the app knows which one is behind.
+#[test]
+fn the_program_notes_how_it_was_started() {
+    use cursor_platform::versions::Via;
+    use std::io::Write;
+    use std::process::{Command, Stdio};
+    for via in Via::ALL {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut run = Command::new(env!("CARGO_BIN_EXE_beadpoint-mcp"))
+            .args(via.option())
+            .arg("--data-dir")
+            .arg(tmp.path())
+            .stdin(Stdio::piped())
+            .stdout(Stdio::null())
+            .spawn()
+            .unwrap();
+        let ping = br#"{"jsonrpc":"2.0","id":1,"method":"ping"}"#;
+        run.stdin.take().unwrap().write_all(ping).unwrap();
+        assert!(run.wait().unwrap().success());
+        for v in Via::ALL {
+            assert_eq!(v.seen_file(tmp.path()).exists(), v == via, "{via:?} {v:?}");
+        }
+        let noted = std::fs::read_to_string(via.seen_file(tmp.path())).unwrap();
+        assert_eq!(noted, cursor_platform::VERSION);
+    }
 }

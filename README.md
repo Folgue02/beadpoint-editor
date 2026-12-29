@@ -51,6 +51,9 @@ small file in your home folder, but it does nothing once the app is gone.
 
 ## Windows installer
 
+GitHub builds this together with the Linux packages, and a tag puts both in the same draft release. To build it
+on Windows yourself:
+
 1. Raise `version` in `Cargo.toml`.
 2. Run `powershell -ExecutionPolicy Bypass -File installer/build.ps1`. It needs [Inno Setup 6](https://jrsoftware.org/isinfo.php).
 3. Share `dist/Beadpoint-<version>-setup.exe`.
@@ -58,6 +61,14 @@ small file in your home folder, but it does nothing once the app is gone.
 Running a newer installer updates the app in place. Packages and settings are kept, also
 after uninstalling. Never change `AppId` in `installer/beadpoint.iss`: it is how
 Windows recognises an update.
+
+## New versions
+
+The app asks GitHub once a day for the newest published release and says so if there is one. It installs nothing,
+and can be told not to look in the settings. So a version only reaches people once its draft is published.
+
+After an update, both the app and Claude say so if Claude still uses the helper from before, and what to do.
+Packages that such a helper saved in the folder from before the app was renamed can be brought over.
 
 ## Claude
 

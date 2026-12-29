@@ -5,7 +5,10 @@ mod sheet;
 mod tools;
 
 use cursor_core::Library;
+use cursor_platform::VERSION;
+use cursor_platform::versions::{self, Via};
 use serde_json::{Value, json};
+use std::cell::RefCell;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
 
@@ -28,6 +31,9 @@ pub struct Server {
     data_dir: PathBuf,
     /// What Claude drew each cursor from, so it can be changed later.
     drawings: PathBuf,
+    via: Via,
+    /// The version of the app that Claude was last told doesn't match this one.
+    told: RefCell<Option<String>>,
 }
 
 /// What a tool gives back.
@@ -42,7 +48,47 @@ impl Server {
             library: Library::open(data_dir.join("library"))?,
             drawings: data_dir.join("drawings"),
             data_dir: data_dir.into(),
+            via: Via::Other,
+            told: RefCell::default(),
         })
+    }
+
+    pub fn via(mut self, via: Via) -> Self {
+        self.via = via;
+        self
+    }
+
+    /// What Claude should tell the user if the app is of another version than this helper.
+    fn mismatch(&self) -> Option<(String, String)> {
+        let app = versions::app(&self.data_dir)?;
+        if app == VERSION {
+            return None;
+        }
+        let what = if versions::is_newer(&app, VERSION) {
+            format!(
+                "Beadpoint was updated to version {app}, but Claude still uses its helper from \
+                 version {VERSION}. {}",
+                self.via.fix()
+            )
+        } else {
+            format!(
+                "Claude's helper is from version {VERSION} of Beadpoint, but the app that was \
+                 opened last is version {app}. Close Beadpoint and open it again. If that doesn't \
+                 help, install the newest version."
+            )
+        };
+        let text = format!(
+            "The versions don't match, so changes may not show up in the app. Tell the user this \
+             now, in their language: {what}"
+        );
+        Some((app, text))
+    }
+
+    /// The same, but once for each update, as the app may be updated while this runs.
+    fn mismatch_once(&self) -> Option<String> {
+        let (app, text) = self.mismatch()?;
+        let before = self.told.replace(Some(app.clone()));
+        (before != Some(app)).then_some(text)
     }
 
     /// Answer one message. `None` for those that need no answer.
@@ -74,9 +120,12 @@ impl Server {
                     "serverInfo": {
                         "name": "beadpoint",
                         "title": "Beadpoint",
-                        "version": env!("CARGO_PKG_VERSION"),
+                        "version": VERSION,
                     },
-                    "instructions": INSTRUCTIONS,
+                    "instructions": match self.mismatch() {
+                        Some((_, text)) => format!("{INSTRUCTIONS}\n\n{text}"),
+                        None => INSTRUCTIONS.to_owned(),
+                    },
                 })
             }
             "ping" => json!({}),
@@ -92,7 +141,8 @@ impl Server {
                 let result = catch_unwind(run)
                     .unwrap_or_else(|_| Err("Something went wrong inside the tool".into()));
                 let failed = result.is_err();
-                let content = result.unwrap_or_else(|e| vec![Content::Text(e.to_string())]);
+                let mut content = result.unwrap_or_else(|e| vec![Content::Text(e.to_string())]);
+                content.extend(self.mismatch_once().map(Content::Text));
                 let content: Vec<Value> = content.into_iter().map(Content::into_json).collect();
                 json!({ "content": content, "isError": failed })
             }

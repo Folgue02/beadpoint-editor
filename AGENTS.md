@@ -38,7 +38,10 @@ something works on that system. Say which systems you really ran it on.
 | File formats | `cursor-core/src/{cur,ani,xcursor,package}.rs` |
 | Bundled packages | `cursor-core/examples/packages/`, then regenerate as in the README |
 | The app's icon | `scripts/icon.py`, which writes all its files in `assets/` |
-| Linux packages and the menu entry | `installer/linux/`, built by `.github/workflows/linux.yml` |
+| Linux packages and the menu entry | `installer/linux/` |
+| What GitHub tests and builds | `.github/workflows/packages.yml` |
+| Versions of the app and Claude's helper | `cursor-platform/src/versions.rs`, `cursor-app/src/claude.rs` |
+| Packages in the old folder, looking for updates | `cursor-app/src/strays.rs`, `updates.rs` |
 | What Claude can do and is told | `cursor-mcp/src/tools.rs`, `guide.md` |
 
 ## Rules
