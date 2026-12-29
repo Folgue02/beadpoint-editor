@@ -59,9 +59,18 @@ pub fn pointer_pixels(size: u32) -> u32 {
 }
 
 /// The option that Claude for desktop is told to start its helper with, and the file in
-/// [`data_dir`] that the helper then writes, so the app can tell that it worked.
+/// [`data_dir`] that the helper then writes its version to, so the app can tell that it worked.
 pub const FOR_DESKTOP: &str = "--for-desktop";
 pub const DESKTOP_SEEN: &str = "claude-seen";
+/// Of the app and the helper, which are released together.
+pub const VERSION: &str = env!("CARGO_PKG_VERSION");
+
+/// The option that has the helper print [`about`] and end.
+pub const ABOUT: &str = "--about";
+/// What the app and the helper have to agree on: their version, and where the packages are.
+pub fn about() -> String {
+    format!("{VERSION}\n{}", data_dir().display())
+}
 
 /// Where the app keeps its packages and the original-cursor backup.
 pub fn data_dir() -> std::path::PathBuf {

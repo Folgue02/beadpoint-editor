@@ -34,8 +34,7 @@ removes it. Handwriting, Alternate, Location and Person have no counterpart on m
 
 ## Linux packages
 
-GitHub builds them after a change to `installer/linux`, `Cargo.toml` or `Cargo.lock`, or when asked to on
-the Actions page. The run's page then has a `.tar.gz` and packages for Arch, Debian and Fedora. To release a version, raise
+GitHub runs all tests and builds them after a change to the code, or when asked to on the Actions page. The run's page then has a `.tar.gz` and packages for Arch, Debian and Fedora. To release a version, raise
 `version` in `Cargo.toml` and push a tag such as `v0.9.0`: that makes a draft on the Releases page to publish.
 
 ```
@@ -46,7 +45,9 @@ sudo dnf install ./beadpoint-*.rpm        # Fedora
 ```
 
 `installer/linux/build.sh` makes the same here, but what it builds only runs on systems as new as yours.
-Before uninstalling, turn off **Keep my cursors after login**, as packages can't remove files from your home folder.
+Uninstall with `sudo pacman -R beadpoint`, `sudo apt remove beadpoint`, `sudo dnf remove beadpoint` or `./install.sh --remove`.
+Your packages stay in `~/.local/share/Beadpoint`. If **Keep my cursors after login** was on, a package leaves its
+small file in your home folder, but it does nothing once the app is gone.
 
 ## Windows installer
 
@@ -59,6 +60,9 @@ after uninstalling. Never change `AppId` in `installer/beadpoint.iss`: it is how
 Windows recognises an update.
 
 ## Claude
+
+`cargo run` builds only the app. After changing `cursor-core`, `cursor-platform` or `cursor-mcp`, run
+`cargo build -p cursor-mcp` too and restart Claude, or it goes on with the old helper.
 
 `beadpoint-mcp` is a Model Context Protocol server over standard input and output. It
 works on the same library as the app, which notices its changes within a second. **Make

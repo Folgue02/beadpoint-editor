@@ -48,6 +48,7 @@ fn main() -> eframe::Result {
             if let Err(e) = app.link.carry_over() {
                 eprintln!("Couldn't update the connection to Claude: {e}");
             }
+            app.check_helper();
             app.editor.clipboard = Some(clipboard::image);
             app.add_bundled();
             Ok(Box::new(app))

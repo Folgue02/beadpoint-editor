@@ -1568,6 +1568,11 @@ fn the_claude_window_explains_itself_and_packs_the_helper() {
     ui.click("Make with Claude");
     ui.click("Connect to Claude");
     ui.h.get_by_label("Restart Claude to finish");
+    // As when only the app was built again. The button leads to the explanation.
+    ui.h.state_mut().link.outdated = true;
+    ui.click("Close");
+    ui.click("Make with Claude");
+    ui.h.get_by_label("Claude's helper is of another version");
     assert!(
         std::fs::read_to_string(&settings)
             .unwrap()

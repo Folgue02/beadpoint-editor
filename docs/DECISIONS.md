@@ -27,6 +27,11 @@ installer removes the old program and shortcuts. On Windows an existing data fol
 because the registry points at the applied cursors in it. "Cursor" alone is avoided as a name because of
 the code editor called that.
 
+**The app checks Claude's helper when it starts**, with `beadpoint-mcp --about`. They are two programs, and one
+that was left behind once saved packages to a folder that the app no longer read. Their version and
+data folder have to match. The helper also writes its version to `claude-seen` when Claude starts it, which
+shows when Claude still runs one from before an update. Two builds of the same version look alike.
+
 **Names in code**: *role* is a cursor state, and *style* is a variant of a package.
 
 ## Interface

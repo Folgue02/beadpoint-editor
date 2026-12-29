@@ -3,7 +3,7 @@
 use crate::style::colors;
 use crate::widgets::{self, icon};
 use cursor_core::library;
-use cursor_platform::{DESKTOP_SEEN, FOR_DESKTOP};
+use cursor_platform::{ABOUT, DESKTOP_SEEN, FOR_DESKTOP, VERSION};
 use eframe::egui::*;
 use serde_json::{Value, json};
 use std::io::{Cursor, ErrorKind, Write};
@@ -21,6 +21,22 @@ pub const EXTENSION: &str = "mcpb";
 pub fn helper() -> Option<PathBuf> {
     let path = std::env::current_exe().ok()?.with_file_name(HELPER);
     path.exists().then_some(path)
+}
+
+/// Whether a helper is of this version, and works on the same packages. An older one may do
+/// neither, for example when only the app was built again.
+pub fn is_current(helper: &Path) -> bool {
+    let mut ask = std::process::Command::new(helper);
+    ask.arg(ABOUT).stdin(std::process::Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        ask.creation_flags(CREATE_NO_WINDOW);
+    }
+    // One that doesn't know the option says so, and prints nothing here.
+    ask.output()
+        .is_ok_and(|o| String::from_utf8_lossy(&o.stdout).trim_end() == cursor_platform::about())
 }
 
 /// Where Claude for desktop keeps its settings, if it is installed.
@@ -58,7 +74,11 @@ pub enum Status {
     NotConnected,
     /// It was connected, but Claude has since written its settings without it.
     Lost,
-    /// Claude reads its settings when it starts.
+    /// Claude starts the helper of another copy of the app.
+    Elsewhere,
+    /// The helper beside this program is of another version.
+    Outdated,
+    /// Claude reads its settings when it starts, and keeps the helper it has until then.
     NeedsRestart,
     Connected,
 }
@@ -69,6 +89,8 @@ pub struct Link {
     pub settings: Option<PathBuf>,
     /// The program that Claude talks to. `None` if it is missing.
     pub helper: Option<PathBuf>,
+    /// The helper isn't [current](is_current).
+    pub outdated: bool,
     data_dir: PathBuf,
 }
 
@@ -78,6 +100,7 @@ impl Link {
         Self {
             settings: None,
             helper: None,
+            outdated: false,
             data_dir,
         }
     }
@@ -102,16 +125,44 @@ impl Link {
         let there = read(settings).ok().map(|s| s[SERVERS][NAME].clone());
         let ours = self.entry();
         if ours.is_none() || there != ours {
-            return if self.wanted_file().exists() {
+            let other = there.is_some_and(|t| t["command"].is_string());
+            return if ours.is_some() && other {
+                Status::Elsewhere
+            } else if self.wanted_file().exists() {
                 Status::Lost
             } else {
                 Status::NotConnected
             };
         }
-        if self.seen_file().exists() {
+        if self.outdated {
+            Status::Outdated
+        } else if self.seen_version().as_deref() == Some(VERSION) {
             Status::Connected
         } else {
             Status::NeedsRestart
+        }
+    }
+
+    /// The version of the helper that Claude started last.
+    fn seen_version(&self) -> Option<String> {
+        std::fs::read_to_string(self.seen_file()).ok()
+    }
+
+    /// What the user should know without asking: that Claude's changes may not show up here.
+    pub fn warning(&self) -> Option<&'static str> {
+        match self.status() {
+            Status::Elsewhere => Some(
+                "Claude is connected to another copy of Beadpoint. Choose Make with Claude to \
+                 connect it to this one",
+            ),
+            Status::Outdated => Some(
+                "Claude's helper is of another version than Beadpoint, so its packages may not \
+                 show up here. Choose Make with Claude to see what to do",
+            ),
+            Status::NeedsRestart if self.seen_version().is_some() => {
+                Some("Restart Claude, as it still uses the helper of another version of Beadpoint")
+            }
+            _ => None,
         }
     }
 
@@ -326,6 +377,19 @@ impl Window {
                 "The connection was removed",
                 "Claude saved its settings without it. Quit Claude first, then connect again.",
             ),
+            Status::Elsewhere => (
+                icon::WARNING_CIRCLE,
+                c.danger,
+                "Claude uses another copy of Beadpoint",
+                "Its packages may not show up here. Quit Claude first, then connect it to this one.",
+            ),
+            Status::Outdated => (
+                icon::WARNING_CIRCLE,
+                c.danger,
+                "Claude's helper is of another version",
+                "Its packages may not show up here. Install Beadpoint again, or build the helper \
+                 with \"cargo build -p cursor-mcp\". Then restart Claude and Beadpoint.",
+            ),
             Status::NeedsRestart => (
                 icon::ARROWS_CLOCKWISE,
                 c.accent,
@@ -356,12 +420,12 @@ impl Window {
                     Status::NoClaude => {
                         ui.hyperlink_to("Get Claude", "https://claude.ai/download");
                     }
-                    Status::NotConnected | Status::Lost => {
+                    Status::NotConnected | Status::Lost | Status::Elsewhere => {
                         if widgets::primary_button(ui, icon::PLUGS, "Connect to Claude").clicked() {
                             self.did(link, link.connect());
                         }
                     }
-                    Status::NeedsRestart | Status::Connected => {
+                    Status::Outdated | Status::NeedsRestart | Status::Connected => {
                         if widgets::button(ui, icon::X, "Disconnect").clicked() {
                             self.did(link, link.disconnect());
                         }
@@ -466,7 +530,7 @@ mod tests {
         assert_eq!(std::fs::read_to_string(backup).unwrap(), before);
 
         // The helper says when Claude has started it.
-        std::fs::write(tmp.path().join(DESKTOP_SEEN), "").unwrap();
+        std::fs::write(tmp.path().join(DESKTOP_SEEN), VERSION).unwrap();
         assert_eq!(link.status(), Status::Connected);
 
         link.disconnect().unwrap();
@@ -498,6 +562,40 @@ mod tests {
             link.carry_over().unwrap();
             assert_eq!(text(&link), other);
         }
+    }
+
+    #[test]
+    fn warns_about_a_helper_that_does_not_match() {
+        let (tmp, mut link) = link(None);
+        assert_eq!(link.warning(), None);
+        link.connect().unwrap();
+        assert_eq!(link.warning(), None, "nothing is wrong yet");
+        let seen = tmp.path().join(DESKTOP_SEEN);
+        std::fs::write(&seen, VERSION).unwrap();
+        assert_eq!((link.status(), link.warning()), (Status::Connected, None));
+
+        // Claude has gone on with the one from before an update. The first ones left it empty.
+        for old in ["", "0.0.1"] {
+            std::fs::write(&seen, old).unwrap();
+            assert_eq!(link.status(), Status::NeedsRestart);
+            assert!(link.warning().unwrap().contains("Restart"));
+        }
+        std::fs::write(&seen, VERSION).unwrap();
+        link.outdated = true;
+        assert_eq!(link.status(), Status::Outdated);
+        assert!(link.warning().is_some());
+        link.outdated = false;
+
+        // The app was installed, and Claude still starts the one built from source.
+        link.helper = Some("/usr/bin/beadpoint-mcp".into());
+        assert_eq!(link.status(), Status::Elsewhere);
+        assert!(link.warning().is_some());
+        link.connect().unwrap();
+        assert_eq!(
+            (link.status(), link.warning()),
+            (Status::NeedsRestart, None)
+        );
+        assert!(!is_current(&tmp.path().join("missing")));
     }
 
     #[test]

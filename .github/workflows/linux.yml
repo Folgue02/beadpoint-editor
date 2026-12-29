@@ -9,6 +9,8 @@ on:
     paths:
       - .github/workflows/linux.yml
       - installer/linux/**
+      - crates/**
+      - assets/**
       - Cargo.toml
       - Cargo.lock
     tags: ["v*"]
@@ -22,6 +24,19 @@ env:
   NFPM_SHA256: 494554fc9105c0bcea5c5e8e6cb9b4ac155ff5b22f27501c9e9e8d8803ca1c15
 
 jobs:
+  test:
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get Rust
+        run: rustup toolchain install stable --profile minimal && rustup default stable
+      # The interface's tests draw, and there is no graphics card. This acts like one.
+      - name: Get a stand-in for a graphics card
+        run: sudo apt-get update -q && sudo apt-get install -yq mesa-vulkan-drivers
+      - name: Test
+        run: cargo test --locked --workspace --no-fail-fast
+
   build:
     # The oldest there is: programs built here also run on anything newer.
     runs-on: ubuntu-22.04
@@ -41,9 +56,6 @@ jobs:
           mkdir -p "$HOME/.local/bin"
           tar -xzf "$file" -C "$HOME/.local/bin" nfpm
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
-      # The interface's tests need a graphics card, or something that acts like one.
-      - name: Test
-        run: cargo test --locked -p cursor-core -p cursor-platform -p cursor-mcp
       - name: Build
         run: installer/linux/build.sh
       - name: Try the packages
@@ -66,7 +78,7 @@ jobs:
 
   release:
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

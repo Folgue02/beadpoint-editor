@@ -315,3 +315,18 @@ fn mistakes_change_nothing() {
     let arrow = c.package().cursors[&Role::Arrow].clone();
     assert!(arrow.frame(32, 0).unwrap().data().iter().all(|b| *b == 0));
 }
+
+/// The app asks this to notice a helper that doesn't belong with it.
+#[cfg(target_os = "linux")]
+#[test]
+fn the_program_says_its_version_and_folder() {
+    let tmp = tempfile::tempdir().unwrap();
+    let out = std::process::Command::new(env!("CARGO_BIN_EXE_beadpoint-mcp"))
+        .arg(cursor_platform::ABOUT)
+        .env("XDG_DATA_HOME", tmp.path())
+        .output()
+        .unwrap();
+    let folder = tmp.path().join("Beadpoint");
+    let wanted = format!("{}\n{}\n", cursor_platform::VERSION, folder.display());
+    assert_eq!(String::from_utf8(out.stdout).unwrap(), wanted);
+}

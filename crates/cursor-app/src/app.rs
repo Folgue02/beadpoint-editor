@@ -153,6 +153,8 @@ pub struct App {
     /// The open window about Claude.
     claude: Option<claude::Window>,
     pub link: claude::Link,
+    /// Whether Claude's helper matches, once it has answered.
+    helper_check: Option<Receiver<bool>>,
     /// The library's files as they were last read, and when they were last checked.
     seen: Vec<(PathBuf, Option<SystemTime>, u64)>,
     checked: Instant,
@@ -224,6 +226,7 @@ impl App {
             noted_open: None,
             claude: None,
             link: claude::Link::new(data_dir.clone()),
+            helper_check: None,
             seen: Vec::new(),
             checked: Instant::now(),
             doc: Document::blank(),
@@ -335,6 +338,27 @@ impl App {
             self.open_studio(View::Latest);
         } else if self.screen != Screen::Claude {
             self.status = Some((text, false));
+        }
+    }
+
+    /// Find out whether Claude's helper belongs with this program.
+    pub fn check_helper(&mut self) {
+        let Some(helper) = self.link.helper.clone() else {
+            return;
+        };
+        let (tell, answer) = std::sync::mpsc::channel();
+        std::thread::spawn(move || tell.send(claude::is_current(&helper)));
+        self.helper_check = Some(answer);
+    }
+
+    fn hear_helper(&mut self) {
+        let answer = self.helper_check.as_ref().map(|c| c.try_recv());
+        if let Some(Ok(current)) = answer {
+            self.helper_check = None;
+            self.link.outdated = !current;
+            if let Some(warning) = self.link.warning() {
+                self.status = Some((warning.into(), true));
+            }
         }
     }
 
@@ -533,6 +557,9 @@ impl App {
                 self.reload()?;
                 self.selected = Some(Selected::Entry(added));
                 return done(format!("Added \"{}\"", copy.name));
+            }
+            Action::NewWithClaude if self.link.warning().is_some() => {
+                self.claude = Some(claude::Window::new(&self.link));
             }
             Action::Claude(_) | Action::NewWithClaude if !self.knows_claude() => {
                 self.claude = Some(claude::Window::new(&self.link));
@@ -852,6 +879,7 @@ impl App {
             self.check_library();
         }
         self.check_picked(ctx);
+        self.hear_helper();
 
         let dialog_open = self.dialog_open();
         if ctx.input(|i| i.key_pressed(Key::F1)) {
